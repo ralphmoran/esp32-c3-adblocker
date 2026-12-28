@@ -1,5 +1,14 @@
 # Local copy of the arduino-esp32 3.3.7 `WebServer` library (LGPL-2.1-or-later)
 
-One change, marked `PATCH (c3-adblock)` in `Parsing.cpp`: the multipart parser looped
-forever when a client stopped mid-form, before any login check. Drop this copy once the
-upstream library handles that, and re-check it when `platform` is bumped.
+Changes are marked `PATCH (c3-adblock)`. All were reachable before any login check:
+
+| Problem upstream | Change |
+|---|---|
+| Silent client looped the multipart parser forever | Line reads fail on timeout or disconnect |
+| Unbounded lines, form fields and bodies | Size limits |
+| Trickling client held the parser | Deadline for headers and form fields |
+| Attacker-sized stack buffer from the boundary | Boundary limited to 70 characters |
+| Failed form left its fields for the next request | Cleared at the start of each request |
+| Non-multipart POST to an upload route crashed | Raw callbacks disabled |
+
+Drop this copy once upstream handles these, and re-check it when `platform` is bumped.

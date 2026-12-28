@@ -73,10 +73,42 @@ static char *readBytesWithTimeout(NetworkClient &client, size_t maxLength, size_
   return buf;
 }
 
+// PATCH (c3-adblock): every request line is bounded in size and time, so no client can
+// exhaust memory or hold the parser by going silent or trickling bytes.
+static const size_t MAX_LINE = 2048;
+static const size_t MAX_BOUNDARY = 70;          // RFC 2046
+static const int MAX_PLAIN_BODY = 4096;         // anything bigger must be a multipart upload
+static const uint32_t MAX_PARSE_MS = 10000;     // headers and form fields; file data is separate
+static uint32_t parseStarted;
+static bool readLine(NetworkClient &client, String &line) {
+  line = "";
+  uint32_t lastByte = millis();
+  while (millis() - parseStarted < MAX_PARSE_MS) {
+    const int c = client.read();
+    if (c < 0) {
+      if (!client.connected() && !client.available()) return false;
+      if (millis() - lastByte >= client.getTimeout()) return false;
+      delay(1);
+      continue;
+    }
+    lastByte = millis();
+    if (c == '\n') return true;
+    if (c == '\r') continue;
+    if (line.length() >= MAX_LINE) return false;
+    line += (char)c;
+  }
+  return false;
+}
+
 bool WebServer::_parseRequest(NetworkClient &client) {
+  // PATCH (c3-adblock): a failed form parse left its fields behind for the next client.
+  delete[] _postArgs;
+  _postArgs = nullptr;
+  _postArgsLen = 0;
+  parseStarted = millis();
   // Read the first line of HTTP request
-  String req = client.readStringUntil('\r');
-  client.readStringUntil('\n');
+  String req;
+  if (!readLine(client, req)) return false;
   //reset header value
   if (_collectAllHeaders) {
     // clear previous headers
@@ -146,8 +178,7 @@ bool WebServer::_parseRequest(NetworkClient &client) {
     bool isEncoded = false;
     //parse headers
     while (1) {
-      req = client.readStringUntil('\r');
-      client.readStringUntil('\n');
+      if (!readLine(client, req)) return false;
       if (req == "") {
         break;  //no moar headers
       }
@@ -204,6 +235,9 @@ bool WebServer::_parseRequest(NetworkClient &client) {
       _currentHandler->raw(*this, _currentUri, *_currentRaw);
       log_v("Finish Raw");
     } else if (!isForm) {
+      if (_clientContentLength < 0 || _clientContentLength > MAX_PLAIN_BODY) {   // PATCH (c3-adblock)
+        return false;
+      }
       size_t plainLength;
       char *plainBuf = readBytesWithTimeout(client, _clientContentLength, plainLength, HTTP_MAX_POST_WAIT);
       if (plainLength < (size_t)_clientContentLength) {
@@ -244,8 +278,7 @@ bool WebServer::_parseRequest(NetworkClient &client) {
     String headerValue;
     //parse headers
     while (1) {
-      req = client.readStringUntil('\r');
-      client.readStringUntil('\n');
+      if (!readLine(client, req)) return false;
       if (req == "") {
         break;  //no moar headers
       }
@@ -410,12 +443,13 @@ bool WebServer::_parseForm(NetworkClient &client, const String &boundary, uint32
   log_v("Parse Form: Boundary: %s Length: %u", boundary.c_str(), len);
   String line;
   int retry = 0;
+  if (boundary.length() == 0 || boundary.length() > MAX_BOUNDARY) {   // sizes a stack buffer
+    return false;
+  }
   do {
-    line = client.readStringUntil('\r');
+    if (!readLine(client, line)) return false;
     ++retry;
   } while (line.length() == 0 && retry < 3);
-
-  client.readStringUntil('\n');
   //start reading the form
   if (line == ("--" + boundary)) {
     if (_postArgs) {
@@ -430,12 +464,7 @@ bool WebServer::_parseForm(NetworkClient &client, const String &boundary, uint32
       String argFilename;
       bool argIsFile = false;
 
-      line = client.readStringUntil('\r');
-      client.readStringUntil('\n');
-      // PATCH (c3-adblock): a cut-off or silent client must not spin here forever.
-      if (line.length() == 0 && !client.available()) {
-        return false;
-      }
+      if (!readLine(client, line)) return false;
       if (line.length() > (size_t)19 && line.substring(0, 19).equalsIgnoreCase(F("Content-Disposition"))) {
         int nameStart = line.indexOf('=');
         if (nameStart != -1) {
@@ -456,26 +485,23 @@ bool WebServer::_parseForm(NetworkClient &client, const String &boundary, uint32
           log_v("PostArg Name: %s", argName.c_str());
           using namespace mime;
           argType = FPSTR(mimeTable[txt].mimeType);
-          line = client.readStringUntil('\r');
-          client.readStringUntil('\n');
+          if (!readLine(client, line)) return false;
           while (line.length() > 0) {
             if (line.length() > (size_t)12 && line.substring(0, 12).equalsIgnoreCase(FPSTR(Content_Type))) {
               argType = line.substring(line.indexOf(':') + 2);
             }
             //skip over any other headers
-            line = client.readStringUntil('\r');
-            client.readStringUntil('\n');
+            if (!readLine(client, line)) return false;
           }
           log_v("PostArg Type: %s", argType.c_str());
           if (!argIsFile) {
             while (1) {
-              line = client.readStringUntil('\r');
-              client.readStringUntil('\n');
+              if (!readLine(client, line)) return false;
               if (line.startsWith("--" + boundary)) {
                 break;
               }
-              // PATCH (c3-adblock): same, and bound the memory a form field can take.
-              if ((line.length() == 0 && !client.available()) || argValue.length() > 4096) {
+              // PATCH (c3-adblock): bound the memory a form field can take.
+              if (argValue.length() + line.length() > MAX_LINE) {
                 return false;
               }
               if (argValue.length() > (size_t)0) {
@@ -556,8 +582,8 @@ bool WebServer::_parseForm(NetworkClient &client, const String &boundary, uint32
             if (!client.connected()) {
               return _parseFormUploadAborted();
             }
-            line = client.readStringUntil('\r');
-            client.readStringUntil('\n');
+            parseStarted = millis();             // the file itself may rightly take long
+            if (!readLine(client, line)) return false;
             if (line == "--") {  // extra two dashes mean we reached the end of all form fields
               log_v("Done Parsing POST");
               break;

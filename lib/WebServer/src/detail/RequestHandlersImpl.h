@@ -72,12 +72,9 @@ public:
   }
 
   bool canRaw(const String &requestUri) override {
+    // PATCH (c3-adblock): upload callbacks cannot take raw bodies; doing so crashed.
     (void)requestUri;
-    if (!_ufn || _method == HTTP_GET) {
-      return false;
-    }
-
-    return true;
+    return false;
   }
 
   bool canHandle(WebServer &server, HTTPMethod requestMethod, const String &requestUri) override {
@@ -97,12 +94,10 @@ public:
   }
 
   bool canRaw(WebServer &server, const String &requestUri) override {
+    // PATCH (c3-adblock): upload callbacks cannot take raw bodies; doing so crashed.
     (void)requestUri;
-    if (!_ufn || _method == HTTP_GET || (_filter != NULL ? _filter(server) == false : false)) {
-      return false;
-    }
-
-    return true;
+    (void)server;
+    return false;
   }
 
   bool handle(WebServer &server, HTTPMethod requestMethod, const String &requestUri) override {

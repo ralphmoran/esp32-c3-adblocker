@@ -182,8 +182,8 @@ The dashboard at **http://c3adblock.local** does it all:
   on a schedule. A fresh default list is rebuilt **every Monday** by GitHub Actions and
   published at a stable URL, so pasting this once keeps a device current on its own:
   `https://github.com/M-Abozaid/esp32-c3-adblock/releases/download/blocklist/blocklist.bin`
-- **Firmware** — upload `.pio/build/c3/firmware.bin` under *Firmware → OTA update*; the
-  device verifies it and reboots into the new image. Or push over WiFi from the CLI:
+- **Firmware** — press `BOOT` once (do not hold), then within 5 minutes upload
+  `.pio/build/c3/firmware.bin` under *Firmware update*. Or push over WiFi from the CLI:
   ```bash
   pio run -t upload --upload-port c3adblock.local --upload-protocol espota
   ```
@@ -208,11 +208,11 @@ overrides every blocklist, and lets you name devices.
 
 **Your own weekly list:** in a fork, enable the `blocklist` workflow under Actions, run it
 once, and set `https://github.com/<owner>/<repo>/releases/download/blocklist/blocklist.bin`
-as the Remote auto-update URL. A large list cannot sit beside its replacement in flash, so a
-failed download leaves no blocking until the next successful one.
+as the Remote auto-update URL. The old list stays until the new one checks out, so a list over
+about 650 KB (130k domains) cannot be replaced over WiFi; load it with `pio run -t uploadfs`.
 
 Network OTA (`ArduinoOTA`, e.g. `pio run -t upload --upload-port c3adblock.local
---upload-protocol espota`) requires the admin password:
+--upload-protocol espota`) requires the BOOT press above and the admin password:
 `PLATFORMIO_UPLOAD_FLAGS="--auth=YOUR_PASSWORD" pio run -t upload ...`
 
 Without this, anyone who could reach the device on the LAN could reflash it

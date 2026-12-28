@@ -19,6 +19,30 @@ inline int truncateReply(uint8_t* reply, int questionLen) {
   return 12 + questionLen;
 }
 
+// A small set of IPv4 addresses (the banned devices), kept even for devices not seen yet.
+template <int N>
+class IpList {
+public:
+  bool has(uint32_t ip) const { return find(ip) >= 0; }
+  bool toggle(uint32_t ip) {                  // false: full, nothing changed
+    const int i = find(ip);
+    if (i >= 0) items[i] = items[--used];
+    else if (used < N) items[used++] = ip;
+    else return false;
+    return true;
+  }
+  int size() const { return used; }
+  uint32_t at(int i) const { return items[i]; }
+
+private:
+  int find(uint32_t ip) const {
+    for (int i = 0; i < used; i++) if (items[i] == ip) return i;
+    return -1;
+  }
+  uint32_t items[N] = {};
+  int used = 0;
+};
+
 struct PendingQuery {
   bool active;
   uint16_t upstreamId, clientId, port, questionLen;

@@ -79,7 +79,7 @@ button.ban,button.danger{color:var(--bad)}
 <div class=panel><h2>Upstream DNS</h2><p>Where allowed lookups go. Keep the default if this board is a backup resolver.</p>
 <div class=row><input id=dnsip placeholder="9.9.9.9" size=16 aria-label="Upstream DNS address"><button onclick=saveDns()>Save</button><span id=dnsmsg class=mut></span></div>
 <div class=row><button onclick="presetDns('1.1.1.1')">Cloudflare</button><button onclick="presetDns('94.140.14.14')">AdGuard</button><button onclick="dnsMode('router')">Use router's DNS</button><button onclick="dnsMode('reset')">Default (Quad9)</button></div></div>
-<div class=panel><h2>Firmware update</h2><p>Upload <code>.pio/build/&lt;env&gt;/firmware.bin</code>. The board verifies it and reboots.</p>
+<div class=panel><h2>Firmware update</h2><p>Upload <code>.pio/build/&lt;env&gt;/firmware.bin</code>. First press BOOT once (do not hold); you then have 5 minutes.</p>
 <form id=fwf class=row><input type=file id=fwb accept=.bin><button>Flash firmware</button><span id=fwmsg class=mut></span></form></div>
 <div class=panel><h2>WiFi</h2><p>Forgets this network and reopens the setup page. The admin password stays.</p>
 <button class=danger onclick="if(confirm('Forget saved WiFi and reboot into the setup portal?'))forgetWifi()">Forget WiFi</button></div>

@@ -57,6 +57,15 @@ static void test_oversized_reply_is_cut_to_the_question() {
   TEST_ASSERT_EQUAL_UINT8(0, r[7]); TEST_ASSERT_EQUAL_UINT8(0, r[11]);
 }
 
+static void test_ban_list_toggles_and_reports_full() {
+  IpList<2> l;
+  TEST_ASSERT_TRUE(l.toggle(1)); TEST_ASSERT_TRUE(l.toggle(2));
+  TEST_ASSERT_FALSE(l.toggle(3));
+  TEST_ASSERT_TRUE(l.has(2)); TEST_ASSERT_FALSE(l.has(3));
+  TEST_ASSERT_TRUE(l.toggle(1));                              // unban works when full
+  TEST_ASSERT_FALSE(l.has(1)); TEST_ASSERT_EQUAL_INT(1, l.size());
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_reply_returns_to_its_client);
@@ -64,5 +73,6 @@ int main(int, char**) {
   RUN_TEST(test_full_table_drops_the_oldest);
   RUN_TEST(test_only_plain_queries_are_accepted);
   RUN_TEST(test_oversized_reply_is_cut_to_the_question);
+  RUN_TEST(test_ban_list_toggles_and_reports_full);
   return UNITY_END();
 }

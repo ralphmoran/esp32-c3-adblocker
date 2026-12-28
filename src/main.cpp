@@ -81,7 +81,7 @@ static uint8_t rangeBuf[MAX_RANGE * HASH_BYTES];
 #ifndef MAX_CUSTOM
 #define MAX_CUSTOM 200
 #endif
-struct Dev { uint32_t ip; uint8_t mac[6]; uint32_t blocked, allowed, lastSeen; bool banned; };
+struct Dev { uint32_t ip; uint8_t mac[6]; uint32_t blocked, allowed, lastSeen; };
 Dev clients[MAX_CLIENTS]; int numClients = 0;
 
 struct DomainSet {           // user-managed domains, persisted one per line
@@ -100,8 +100,7 @@ static const int MAX_NAMES = 32;
 struct DeviceName { uint8_t mac[6]; char name[NAME_MAX_LEN + 1]; };
 DeviceName names[MAX_NAMES]; int numNames = 0;
 
-static const int MAX_BAN = 32;
-uint32_t bannedIP[MAX_BAN]; int numBanned = 0;
+IpList<32> banned;                    // devices refused all lookups, saved to /banned.txt
 
 // remote blocklist auto-update
 String updateUrl = "";              // URL of a prebuilt blocklist.bin (e.g. GitHub release asset)
@@ -312,18 +311,17 @@ static bool setName(const uint8_t* mac, const String& raw) {   // empty name rem
   if (i < 0) { if (numNames >= MAX_NAMES) return false; i = numNames++; memcpy(names[i].mac, mac, 6); }
   memcpy(names[i].name, name, sizeof(name)); saveNames(); return true;
 }
-static bool isBannedIP(uint32_t ip) { for (int i = 0; i < numBanned; i++) if (bannedIP[i] == ip) return true; return false; }
 static void loadBanned() {
-  numBanned = 0; File f = LittleFS.open("/banned.txt", "r"); if (!f) return;
-  while (f.available() && numBanned < MAX_BAN) { String l = f.readStringUntil('\n'); l.trim(); IPAddress ip; if (l.length() && ip.fromString(l)) bannedIP[numBanned++] = (uint32_t)ip; }
+  File f = LittleFS.open("/banned.txt", "r"); if (!f) return;
+  while (f.available()) {
+    String l = f.readStringUntil('\n'); l.trim(); IPAddress ip;
+    if (l.length() && ip.fromString(l) && !banned.has((uint32_t)ip)) banned.toggle((uint32_t)ip);
+  }
   f.close();
 }
-static void saveBanned() {
-  { StateGuard g;
-    numBanned = 0;
-    for (int i = 0; i < numClients && numBanned < MAX_BAN; i++) if (clients[i].banned) bannedIP[numBanned++] = clients[i].ip; }
+static void saveBanned() {                     // web side only, the single writer: no lock to read
   File f = LittleFS.open("/banned.txt", "w"); if (!f) return;
-  for (int i = 0; i < numBanned; i++) { IPAddress ip(bannedIP[i]); f.println(ip.toString()); }
+  for (int i = 0; i < banned.size(); i++) f.println(IPAddress(banned.at(i)).toString());
   f.close();
 }
 
@@ -339,14 +337,17 @@ static void getMac(uint32_t ip, uint8_t* mac) {
   (void)ip;   // the ESP8266 exposes no ARP table; clients are identified by IP
 #endif
 }
-static Dev* getClient(uint32_t ip) {
-  for (int i = 0; i < numClients; i++) if (clients[i].ip == ip) { clients[i].lastSeen = millis(); return &clients[i]; }
-  if (numClients < MAX_CLIENTS) {
-    Dev* c = &clients[numClients++];
-    c->ip = ip; c->blocked = c->allowed = 0; c->lastSeen = millis(); c->banned = isBannedIP(ip);
-    getMac(ip, c->mac); return c;
+static Dev* getClient(uint32_t ip) {          // never fails: a full table forgets the quietest
+  const uint32_t now = millis();
+  int slot = 0;
+  for (int i = 0; i < numClients; i++) {
+    if (clients[i].ip == ip) { clients[i].lastSeen = now; return &clients[i]; }
+    if (now - clients[i].lastSeen > now - clients[slot].lastSeen) slot = i;
   }
-  return nullptr;
+  if (numClients < MAX_CLIENTS) slot = numClients++;
+  Dev* c = &clients[slot];
+  c->ip = ip; c->blocked = c->allowed = 0; c->lastSeen = now;
+  getMac(ip, c->mac); return c;
 }
 
 // ---------- upstream resolver ----------
@@ -462,13 +463,13 @@ static bool handleQueriesIn() {
     {
       StateGuard g;
       Dev* c = getClient((uint32_t)cip);
-      bool ban = c && c->banned;
+      bool ban = banned.has((uint32_t)cip);
       bool listed = !ban && blockingOn && dl && !isAllowed(domain) && (numHashes || custom.n) && isBlocked(domain);
       blocked = ban || listed;
       if (dl) queries.add(domain, (uint32_t)cip, blocked, millis());
       if (listed) recentBlocked.add(domain, (uint32_t)cip, true, millis());
-      if (blocked) { totalBlocked++; if (c) c->blocked++; }
-      else         { totalAllowed++; if (c) c->allowed++; }
+      if (blocked) { totalBlocked++; c->blocked++; }
+      else         { totalAllowed++; c->allowed++; }
       upstream = upstreamDns;
     }
     if (blocked) reply(cip, cport, buildBlocked(qend, qtype));
@@ -546,49 +547,81 @@ static String entryJson(const E& e) {
   return String("{\"d\":\"") + e.domain + "\",\"ip\":\"" + IPAddress(e.ip).toString() + "\",\"b\":" + (e.blocked ? 1 : 0) +
          ",\"n\":" + e.count + ",\"ago\":" + (millis() - e.when) / 1000 + "}";
 }
-// Sent one entry at a time: no multi-kilobyte string on the heap. Fetched only while
-// the Activity tab is open.
+// Replies go out in pieces of about 1 KB, so no big string is ever built on the heap.
+// Each element is formatted under the lock and sent outside it.
+struct Chunked {
+  String buf;
+  void begin(const char* first) {
+    web.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    web.send(200, "application/json", "");
+    buf = first;
+  }
+  void add(const String& s) {
+    buf += s;
+    if (buf.length() >= 1024) { web.sendContent(buf); buf = ""; }
+  }
+  void end() {
+    if (buf.length()) web.sendContent(buf);
+    web.sendContent("");
+    buf = "";
+  }
+  template <typename F> void array(F item) {   // item(i, out) returns false past the end
+    for (int i = 0;; i++) {
+      String s;
+      { StateGuard g; if (!item(i, s)) break; }
+      add(i ? "," + s : s);
+    }
+  }
+};
 static void handleQueries() {
   if (!requireLogin()) return;
-  web.setContentLength(CONTENT_LENGTH_UNKNOWN);
-  web.send(200, "application/json", "[");
-  for (int i = 0;; i++) {
-    String item;
-    { StateGuard g; if (i >= queries.size()) break; item = entryJson(queries.at(i)); }
-    web.sendContent((i ? "," : "") + item);      // sent unlocked
-  }
-  web.sendContent("]");
-  web.sendContent("");
+  Chunked out;
+  out.begin("[");
+  out.array([](int i, String& s) { if (i >= queries.size()) return false; s = entryJson(queries.at(i)); return true; });
+  out.add("]");
+  out.end();
 }
-static void appendSet(String& j, const DomainSet& set) {
-  for (int i = 0; i < set.n; i++) { j += (i ? "," : ""); j += "\"" + jesc(set.dom[i]) + "\""; }
+static bool setItem(const DomainSet& set, int i, String& s) {
+  if (i >= set.n) return false;
+  s = "\"" + jesc(set.dom[i]) + "\"";
+  return true;
+}
+static bool clientItem(int i, String& s) {
+  if (i >= numClients) return false;
+  const Dev& c = clients[i];
+  const int n = nameIndex(c.mac);
+  s = "{\"ip\":\"" + IPAddress(c.ip).toString() + "\",\"name\":\"" + (n >= 0 ? jesc(names[n].name) : String()) +
+      "\",\"mac\":\"" + macStr(c.mac) + "\",\"blocked\":" + c.blocked + ",\"allowed\":" + c.allowed +
+      ",\"banned\":" + (banned.has(c.ip) ? "true" : "false") + "}";
+  return true;
 }
 static void handleStats() {
   if (!requireLogin()) return;
   uint32_t up = millis() / 1000;
-  String j;
+  char ut[24]; snprintf(ut, sizeof(ut), "%lud %luh %lum", (unsigned long)(up/86400), (unsigned long)((up%86400)/3600), (unsigned long)((up%3600)/60));
+  String head;
   {
-  StateGuard g;                                  // released before anything is sent
-  char ut[24]; snprintf(ut, sizeof(ut), "%lud %luh %lum", up/86400, (up%86400)/3600, (up%3600)/60);
-  j = "{\"ip\":\"" + WiFi.localIP().toString() + "\",\"blocked\":" + totalBlocked + ",\"allowed\":" + totalAllowed +
-             ",\"domains\":" + numHashes + ",\"rssi\":" + WiFi.RSSI() + ",\"temp\":" + String(temperatureRead(), 1) +
-             ",\"heap\":" + ESP.getFreeHeap() + ",\"uptime\":\"" + ut + "\"" +
-             ",\"dns\":\"" + upstreamDns.toString() + "\",\"dnsSource\":\"" + upstreamSource + "\"" +
-             ",\"upurl\":\"" + jesc(updateUrl) + "\",\"upiv\":" + updateIntervalH + ",\"upstat\":\"" + jesc(updateStatus) + "\"" +
-             ",\"blocking\":" + (blockingOn ? "true" : "false") +
-             ",\"resumeIn\":" + (uint32_t)(!blockingOn && resumeAt ? (resumeAt - millis()) / 1000 : 0) +
-             ",\"clients\":[";
-  for (int i = 0; i < numClients; i++) { Dev& c = clients[i]; IPAddress ip(c.ip);
-    j += (i ? "," : ""); j += "{\"ip\":\"" + ip.toString() + "\",\"name\":\"" + (nameIndex(c.mac) >= 0 ? jesc(names[nameIndex(c.mac)].name) : String()) + "\",\"mac\":\"" + macStr(c.mac) + "\",\"blocked\":" + c.blocked + ",\"allowed\":" + c.allowed + ",\"banned\":" + (c.banned?"true":"false") + "}"; }
-  j += "],\"custom\":[";
-  appendSet(j, custom);
-  j += "],\"allow\":[";
-  appendSet(j, allowed);
-  j += "],\"recent\":[";
-  for (int i = 0; i < recentBlocked.size(); i++) { j += (i ? "," : ""); j += entryJson(recentBlocked.at(i)); }
-  j += "]}";
+    StateGuard g;
+    head = "{\"ip\":\"" + WiFi.localIP().toString() + "\",\"blocked\":" + totalBlocked + ",\"allowed\":" + totalAllowed +
+           ",\"domains\":" + numHashes + ",\"rssi\":" + WiFi.RSSI() + ",\"temp\":" + String(temperatureRead(), 1) +
+           ",\"heap\":" + ESP.getFreeHeap() + ",\"uptime\":\"" + ut + "\"" +
+           ",\"dns\":\"" + upstreamDns.toString() + "\",\"dnsSource\":\"" + upstreamSource + "\"" +
+           ",\"upurl\":\"" + jesc(updateUrl) + "\",\"upiv\":" + updateIntervalH + ",\"upstat\":\"" + jesc(updateStatus) + "\"" +
+           ",\"blocking\":" + (blockingOn ? "true" : "false") +
+           ",\"resumeIn\":" + (uint32_t)(!blockingOn && resumeAt ? (resumeAt - millis()) / 1000 : 0) +
+           ",\"clients\":[";
   }
-  web.send(200, "application/json", j);
+  Chunked out;
+  out.begin(head.c_str());
+  out.array(clientItem);
+  out.add("],\"custom\":[");
+  out.array([](int i, String& s) { return setItem(custom, i, s); });
+  out.add("],\"allow\":[");
+  out.array([](int i, String& s) { return setItem(allowed, i, s); });
+  out.add("],\"recent\":[");
+  out.array([](int i, String& s) { if (i >= recentBlocked.size()) return false; s = entryJson(recentBlocked.at(i)); return true; });
+  out.add("]}");
+  out.end();
 }
 // Upstream shipped every state-changing/OTA endpoint with zero authentication —
 // anyone on the LAN could reflash firmware or rewrite the blocklist. Gate them.
@@ -612,12 +645,11 @@ static bool requireAuth() {                 // state changes: CSRF header + logi
 static void replyDone(bool ok) { web.send(ok ? 200 : 400, "text/plain", ok ? "ok" : "rejected: invalid value or list full"); }
 static void handleBan() {
   if (!requireAuth()) return;
-  IPAddress ip; if (ip.fromString(web.arg("ip"))) {
-    bool found = false;
-    { StateGuard g; Dev* c = getClient((uint32_t)ip); if (c) { c->banned = !c->banned; found = true; } }
-    if (found) saveBanned();
-  }
-  web.send(200, "text/plain", "ok");
+  IPAddress ip;
+  bool ok = ip.fromString(web.arg("ip"));
+  if (ok) { StateGuard g; ok = banned.toggle((uint32_t)ip); }
+  if (ok) saveBanned();
+  replyDone(ok);
 }
 
 // ---------- blocklist swap (shared by upload + remote fetch) ----------
@@ -777,11 +809,22 @@ static bool fetchBlocklist(String url) {
   return ok;
 }
 
+// ---------- network firmware updates: only after someone presses BOOT ----------
+// A stolen password alone must not be enough to replace the firmware.
+static const uint32_t UPDATE_WINDOW_MS = 300000;
+static uint32_t updateUntil = 0;                        // 0 = closed
+static bool updatesAllowed() { return updateUntil && (int32_t)(updateUntil - millis()) > 0; }
+
 // ---------- firmware OTA (browser upload of firmware.bin -> reboot) ----------
 static Login fwLogin = Login::Denied;
 static bool fwAuthOk = false;
 static void handleFwUpdateDone() {
-  if (!fwAuthOk) { refuseLogin(fwLogin); return; }
+  if (!fwAuthOk) {
+    if (fwLogin == Login::Ok) web.send(403, "text/plain", "Press BOOT once (do not hold), then upload within 5 minutes.");
+    else refuseLogin(fwLogin);
+    fwLogin = Login::Denied;
+    return;
+  }
   if (!requireAuth()) { fwAuthOk = false; return; }      // the flag may be left from a broken request
   fwAuthOk = false;                                    // a later file-less POST must not reboot us
   fwLogin = Login::Denied;
@@ -793,8 +836,8 @@ static void handleFwUpload() {
   HTTPUpload& u = web.upload();
   if (u.status == UPLOAD_FILE_START) {
     fwLogin = web.header(CSRF_HEADER) == CSRF_VALUE ? checkLogin() : Login::Denied;
-    fwAuthOk = fwLogin == Login::Ok;
-    if (!fwAuthOk) { Serial.println("[fw-ota] auth/CSRF check failed, rejecting flash"); return; }
+    fwAuthOk = fwLogin == Login::Ok && updatesAllowed();
+    if (!fwAuthOk) { Serial.println("[fw-ota] rejected: login, CSRF or BOOT not pressed"); return; }
     Serial.printf("[fw-ota] %s\n", u.filename.c_str());
 #if defined(ESP8266)
     // The ESP8266 Updater stages the image at (end of sketch space - size) and needs a
@@ -838,7 +881,14 @@ static const int RESET_PIN = 0;     // classic ESP32 BOOT button (GPIO9 is a fla
 static void forgetWiFi() { prefs.begin("wifi", false); prefs.clear(); prefs.end(); }
 static void pollResetButton() {
   static uint32_t since = 0;
-  if (digitalRead(RESET_PIN) != LOW) { since = 0; return; }
+  if (updateUntil && !updatesAllowed()) updateUntil = 0;   // expired; also survives millis() wrap
+  if (digitalRead(RESET_PIN) != LOW) {
+    if (since && (int32_t)(millis() - since) >= 50) {      // a short press, debounced
+      updateUntil = (millis() + UPDATE_WINDOW_MS) | 1;
+      Serial.println("[ota] network firmware updates open for 5 minutes");
+    }
+    since = 0; return;
+  }
   if (!since) since = millis() | 1;
   else if (millis() - since >= 5000) {
     forgetWiFi(); clearAdminPassword();
@@ -1008,7 +1058,7 @@ void setup() {
   reopenBlocklist();
   Serial.printf("blocklist: %u domains\n", numHashes);
   loadSet(custom); loadSet(allowed); loadNames(); loadBanned(); loadUpdateCfg(); upstreamLoad();
-  Serial.printf("custom: %d, allowed: %d, banned: %d\n", custom.n, allowed.n, numBanned);
+  Serial.printf("custom: %d, allowed: %d, banned: %d\n", custom.n, allowed.n, banned.size());
   Serial.printf("[mem] free heap %u bytes\n", (unsigned)ESP.getFreeHeap());
 
   pinMode(RESET_PIN, INPUT_PULLUP);
@@ -1091,7 +1141,7 @@ void setup() {
 
 void loop() {
   pollResetButton();
-  if (hasAdminPassword() && !lockouts.isLocked(OTA_CLIENT, millis())) ArduinoOTA.handle();
+  if (updatesAllowed() && hasAdminPassword() && !lockouts.isLocked(OTA_CLIENT, millis())) ArduinoOTA.handle();
   web.handleClient();
 #if defined(ESP8266)
   bool busy = handleDns();

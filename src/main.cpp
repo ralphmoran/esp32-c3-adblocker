@@ -28,6 +28,7 @@
   #include "lwip/etharp.h"
   #include "lwip/sockets.h"
   #include "esp_task.h"          // ESP_TASK_TCPIP_PRIO
+  #include "freertos/message_buffer.h"
   #include "lwip/netif.h"
 #endif
 #include "auth.h"              // stored admin password + setup code (nothing compiled in)
@@ -65,9 +66,8 @@ static const uint64_t HASH_MASK = (1ULL << (HASH_BYTES * 8)) - 1;
 
 // ---- globals ----
 #if defined(ESP8266)
-WiFiUDP dnsServer;
+WiFiUDP dnsServer, upstreamCli;
 #endif
-WiFiUDP upstreamCli;
 WebServer web(80);
 File blocklist;
 uint32_t numHashes = 0, totalBlocked = 0, totalAllowed = 0;
@@ -420,66 +420,90 @@ static int buildBlocked(int qend, uint16_t qtype) {
   memcpy(buf + qend, ans, sizeof(ans)); return qend + sizeof(ans);
 }
 // Forwarding never waits: the query is remembered and its reply relayed when it arrives.
-static const int MAX_UDP_REPLY = 1460;   // NetworkUDP cuts longer datagrams without saying
+static const int MAX_UDP_REPLY = 1460;   // longer replies are cut, and flagged as truncated
+static const int MAX_QUERY = 512;        // queries are tiny; anything longer is dropped
 #ifndef MAX_PENDING
-#define MAX_PENDING 32
+#define MAX_PENDING 64         // lookups awaiting the resolver
 #endif
 static PendingTable<MAX_PENDING> pending;
+
+// One datagram from either side: a client's query, or (upstream) the resolver's reply.
+struct Packet { IPAddress from; uint16_t port; bool upstream; };
 
 #if defined(ESP8266)
 static void reply(const IPAddress& to, uint16_t port, int len) {
   dnsServer.beginPacket(to, port); dnsServer.write(buf, len); dnsServer.endPacket();
 }
-static void listenDns() { dnsServer.begin(DNS_PORT); }
-// Copies the next waiting query into buf; 0 when there is none.
-static int nextQuery(IPAddress& from, uint16_t& port) {
-  if (dnsServer.parsePacket() <= 0) return 0;
-  from = dnsServer.remoteIP(); port = dnsServer.remotePort();
-  return dnsServer.read(buf, sizeof(buf));
+static void sendUpstream(const IPAddress& to, int len) {
+  upstreamCli.beginPacket(to, UPSTREAM_PORT); upstreamCli.write(buf, len); upstreamCli.endPacket();
+}
+static void listenDns() { dnsServer.begin(DNS_PORT); upstreamCli.begin(0); }
+// Copies the next waiting datagram into buf; 0 when there is none.
+static int nextPacket(Packet& p) {
+  p.upstream = upstreamCli.parsePacket() > 0;
+  if (!p.upstream && dnsServer.parsePacket() <= 0) return 0;
+  WiFiUDP& s = p.upstream ? upstreamCli : dnsServer;
+  p.from = s.remoteIP(); p.port = s.remotePort();
+  const int n = s.read(buf, sizeof(buf));
+  s.flush();                                   // an oversized datagram can't strand the rest
+  return n;
 }
 #else
-// The prebuilt IP stack keeps only six unread datagrams per socket, so a page loading
-// many names lost most of them. A small task above the stack's priority moves each one
-// into a longer queue the moment it lands.
-static const int MAX_QUERY = 512;        // queries are tiny; anything longer is dropped
-static const int QUERY_QUEUE = 24;
-struct Incoming { uint32_t ip; uint16_t port, len; uint8_t data[MAX_QUERY]; };
-static QueueHandle_t incoming;
-static int dnsSock = -1;
+// The prebuilt IP stack keeps only six unread datagrams per socket, so bursts of queries,
+// and of the resolver's replies, were lost. A small task above the stack's priority moves
+// each one into a longer buffer the moment it lands.
+static const size_t INBOX_BYTES = 16384;       // hundreds of queries, or dozens of large replies
+struct Stored { uint32_t ip; uint16_t port; uint8_t upstream; uint8_t data[MAX_UDP_REPLY + 1]; };
+static MessageBufferHandle_t inbox;            // one writer (receiveTask), one reader (dnsTask)
+static int dnsSock = -1, upSock = -1;
 
 static void receiveTask(void*) {
-  static Incoming in;
+  static Stored in;
   for (;;) {
-    sockaddr_in from = {}; socklen_t size = sizeof(from);
-    const int n = lwip_recvfrom(dnsSock, in.data, sizeof(in.data), 0, (sockaddr*)&from, &size);
-    if (n <= 0) { vTaskDelay(1); continue; }
-    in.ip = from.sin_addr.s_addr; in.port = ntohs(from.sin_port); in.len = n;
-    xQueueSend(incoming, &in, 0);                  // full: drop, the client retries
+    fd_set ready; FD_ZERO(&ready); FD_SET(dnsSock, &ready); FD_SET(upSock, &ready);
+    if (lwip_select((dnsSock > upSock ? dnsSock : upSock) + 1, &ready, nullptr, nullptr, nullptr) <= 0) { vTaskDelay(1); continue; }
+    for (const int sock : {dnsSock, upSock}) {
+      if (!FD_ISSET(sock, &ready)) continue;
+      sockaddr_in from = {}; socklen_t size = sizeof(from);
+      const int n = lwip_recvfrom(sock, in.data, sizeof(in.data), MSG_DONTWAIT, (sockaddr*)&from, &size);
+      if (n <= 0) continue;
+      in.ip = from.sin_addr.s_addr; in.port = ntohs(from.sin_port); in.upstream = sock == upSock;
+      xMessageBufferSend(inbox, &in, offsetof(Stored, data) + n, 0);   // full: drop, the client retries
+    }
   }
 }
-static void reply(const IPAddress& to, uint16_t port, int len) {
+static void sendTo(int sock, const IPAddress& to, uint16_t port, int len) {
   sockaddr_in a = {};
   a.sin_family = AF_INET; a.sin_port = htons(port); a.sin_addr.s_addr = (uint32_t)to;
-  lwip_sendto(dnsSock, buf, len, 0, (sockaddr*)&a, sizeof(a));
+  lwip_sendto(sock, buf, len, 0, (sockaddr*)&a, sizeof(a));
+}
+static void reply(const IPAddress& to, uint16_t port, int len) { sendTo(dnsSock, to, port, len); }
+static void sendUpstream(const IPAddress& to, int len) { sendTo(upSock, to, UPSTREAM_PORT, len); }
+static int openUdp(uint16_t port) {            // port 0 = any free one
+  const int sock = lwip_socket(AF_INET, SOCK_DGRAM, 0);
+  sockaddr_in a = {};
+  a.sin_family = AF_INET; a.sin_port = htons(port); a.sin_addr.s_addr = htonl(INADDR_ANY);
+  return sock >= 0 && lwip_bind(sock, (sockaddr*)&a, sizeof(a)) == 0 ? sock : -1;
 }
 static void listenDns() {
-  sockaddr_in a = {};
-  a.sin_family = AF_INET; a.sin_port = htons(DNS_PORT); a.sin_addr.s_addr = htonl(INADDR_ANY);
-  dnsSock = lwip_socket(AF_INET, SOCK_DGRAM, 0);
-  incoming = xQueueCreate(QUERY_QUEUE, sizeof(Incoming));
-  if (dnsSock < 0 || !incoming || lwip_bind(dnsSock, (sockaddr*)&a, sizeof(a)) < 0 ||
+  dnsSock = openUdp(DNS_PORT); upSock = openUdp(0);
+  inbox = xMessageBufferCreate(INBOX_BYTES);
+  if (dnsSock < 0 || upSock < 0 || !inbox ||
       xTaskCreate(receiveTask, "dnsrx", 3072, nullptr, ESP_TASK_TCPIP_PRIO + 1, nullptr) != pdPASS) {
     Serial.println("DNS listen FAILED"); delay(3000); ESP.restart();
   }
 }
-static int nextQuery(IPAddress& from, uint16_t& port) {
-  static Incoming in;
-  if (xQueueReceive(incoming, &in, 0) != pdTRUE) return 0;
-  from = IPAddress(in.ip); port = in.port;
-  memcpy(buf, in.data, in.len);
-  return in.len;
+static int nextPacket(Packet& p) {
+  static Stored in;
+  const size_t got = xMessageBufferReceive(inbox, &in, sizeof(in), 0);
+  if (got <= offsetof(Stored, data)) return 0;
+  const int n = got - offsetof(Stored, data);
+  p.from = IPAddress(in.ip); p.port = in.port; p.upstream = in.upstream;
+  memcpy(buf, in.data, n);
+  return n;
 }
 #endif
+
 static void forwardUpstream(int qlen, int qend, const IPAddress& cip, uint16_t cport, const IPAddress& upstream) {
 #if defined(ESP8266)
   const uint16_t wid = (uint16_t)ESP.random();   // the ESP8266 core's EspClass has random()
@@ -489,58 +513,50 @@ static void forwardUpstream(int qlen, int qend, const IPAddress& cip, uint16_t c
   const uint16_t cid = (uint16_t)((buf[0] << 8) | buf[1]);
   pending.add(wid, cid, (uint32_t)cip, cport, buf + 12, qend - 12, millis());
   buf[0] = wid >> 8; buf[1] = wid & 0xFF;
-  upstreamCli.beginPacket(upstream, UPSTREAM_PORT); upstreamCli.write(buf, qlen); upstreamCli.endPacket();
+  sendUpstream(upstream, qlen);
 }
 // Only a reply from the resolver, carrying an ID and question we sent, is relayed.
-static bool relayReplies() {
+static void relayReply(const Packet& p, int n) {
   IPAddress upstream;
   { StateGuard g; upstream = upstreamDns; }
-  bool did = false;
-  for (int budget = 0; budget < MAX_PENDING; budget++) {
-    int sz = upstreamCli.parsePacket(); if (sz <= 0) break;
-    did = true;
-    const bool fromUp = upstreamCli.remoteIP() == upstream && upstreamCli.remotePort() == UPSTREAM_PORT;
-    int n = upstreamCli.read(buf, sizeof(buf));
-    upstreamCli.flush();                                 // oversized datagram can't strand rx_buffer
-    PendingQuery q;
-    if (!fromUp || !pending.take(buf, n, millis(), q)) continue;
-    if (sz >= MAX_UDP_REPLY) n = truncateReply(buf, q.questionLen);
-    buf[0] = q.clientId >> 8; buf[1] = q.clientId & 0xFF;
-    reply(IPAddress(q.ip), q.port, n);
-  }
-  return did;
+  PendingQuery q;
+  if (p.from != upstream || p.port != UPSTREAM_PORT || !pending.take(buf, n, millis(), q)) return;
+  if (n >= MAX_UDP_REPLY) n = truncateReply(buf, q.questionLen);
+  buf[0] = q.clientId >> 8; buf[1] = q.clientId & 0xFF;
+  reply(IPAddress(q.ip), q.port, n);
 }
-// Drain a whole RX burst per call (capped) instead of one packet per call.
-static bool handleQueriesIn() {
-  bool did = false;
-  for (int budget = 0; budget < 32; budget++) {
-    IPAddress cip; uint16_t cport;
-    const int qlen = nextQuery(cip, cport); if (qlen <= 0) break;
-    did = true;
-    if (qlen < 13 || !isPlainQuery(buf, qlen)) continue;
-    char domain[256]; uint16_t qtype = 0; int qend = qlen;
-    size_t dl = parseQuery(buf, qlen, domain, &qtype, &qend);
-    bool blocked; IPAddress upstream;
-    {
-      StateGuard g;
-      Dev* c = getClient((uint32_t)cip);
-      bool ban = banned.has((uint32_t)cip);
-      bool listed = !ban && blockingOn && dl && !isAllowed(domain) && (numHashes || custom.n) && isBlocked(domain);
-      blocked = ban || listed;
-      if (dl) queries.add(domain, (uint32_t)cip, blocked, millis());
-      if (listed) recentBlocked.add(domain, (uint32_t)cip, true, millis());
-      if (blocked) { totalBlocked++; c->blocked++; }
-      else         { totalAllowed++; c->allowed++; }
-      upstream = upstreamDns;
-    }
-    if (blocked) reply(cip, cport, buildBlocked(qend, qtype));
-    else forwardUpstream(qlen, qend, cip, cport, upstream);
+static void answerQuery(const Packet& p, int qlen) {
+  const IPAddress cip = p.from; const uint16_t cport = p.port;
+  if (qlen < 13 || qlen > MAX_QUERY || !isPlainQuery(buf, qlen)) return;
+  char domain[256]; uint16_t qtype = 0; int qend = qlen;
+  size_t dl = parseQuery(buf, qlen, domain, &qtype, &qend);
+  bool blocked; IPAddress upstream;
+  {
+    StateGuard g;
+    Dev* c = getClient((uint32_t)cip);
+    bool ban = banned.has((uint32_t)cip);
+    bool listed = !ban && blockingOn && dl && !isAllowed(domain) && (numHashes || custom.n) && isBlocked(domain);
+    blocked = ban || listed;
+    if (dl) queries.add(domain, (uint32_t)cip, blocked, millis());
+    if (listed) recentBlocked.add(domain, (uint32_t)cip, true, millis());
+    if (blocked) { totalBlocked++; c->blocked++; }
+    else         { totalAllowed++; c->allowed++; }
+    upstream = upstreamDns;
   }
-  return did;
+  if (blocked) reply(cip, cport, buildBlocked(qend, qtype));
+  else forwardUpstream(qlen, qend, cip, cport, upstream);
 }
+// Drain a whole burst per call (capped) instead of one datagram per call.
 static bool handleDns() {
-  const bool answered = relayReplies();
-  return handleQueriesIn() || answered;
+  bool did = false;
+  for (int budget = 0; budget < 64; budget++) {
+    Packet p;
+    const int n = nextPacket(p); if (n <= 0) break;
+    did = true;
+    if (p.upstream) relayReply(p, n);
+    else answerQuery(p, n);
+  }
+  return did;
 }
 #if !defined(ESP8266)
 // Above loop()'s priority: a stuck web request cannot delay a lookup. It must still sleep
@@ -1134,7 +1150,7 @@ void setup() {
   if (!hasAdminPassword())
     Serial.println("[setup] no admin password: blocking works, changes are locked. Hold BOOT 5 s to set one.");
 
-  listenDns(); upstreamCli.begin(0);
+  listenDns();
 #if defined(ESP8266)
   web.collectHeaders(CSRF_HEADER);       // ESP8266's collectHeaders is variadic
 #else

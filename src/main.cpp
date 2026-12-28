@@ -30,6 +30,7 @@
 #endif
 #include "auth.h"              // stored admin password + setup code (nothing compiled in)
 #include "domain_rules.h"      // domain/name validation + recent-blocked ring
+#include "dns_rules.h"         // queries waiting for the upstream reply
 
 // ---- config ----
 #ifndef UPSTREAM_IP
@@ -118,6 +119,17 @@ bool     blockingOn = true;
 uint32_t resumeAt   = 0;            // millis() to auto-resume; 0 = paused indefinitely / not paused
 
 // ---------- platform shims ----------
+// DNS runs in its own task on the ESP32, so web, OTA and downloads cannot stall it.
+// Rules: only the web side changes settings, and takes this lock to do it; the DNS side
+// holds it while deciding and logging. Never hold it across network I/O.
+#if defined(ESP8266)
+struct StateGuard { StateGuard() {} ~StateGuard() {} };   // one thread: nothing to guard
+#else
+#include <mutex>
+static std::mutex stateMutex;
+struct StateGuard { std::lock_guard<std::mutex> held{stateMutex}; };
+#endif
+
 #if defined(ESP8266)
 // The ESP8266EX has no internal temperature sensor. Same name/signature as the ESP32
 // core's temperatureRead() so the stats JSON is identical on both boards.
@@ -139,14 +151,26 @@ static inline void packHash(uint64_t h, uint8_t* b) {
   for (int k = 0; k < HASH_BYTES; k++) { b[k] = (uint8_t)h; h >>= 8; }
 }
 
-static void buildFlashIndex() {
-  if (!blocklist || numHashes == 0) return;
+static void clearCache() { for (int i = 0; i < CACHE_SIZE; i++) cacheValid[i] = 0; }
+static void buildFlashIndex(uint32_t count) {
+  if (!blocklist || count == 0) return;
   for (int i = 0; i < INDEX_ENTRIES; i++) {
-    uint32_t pos = (uint32_t)((uint64_t)i * (numHashes - 1) / (INDEX_ENTRIES - 1));
+    uint32_t pos = (uint32_t)((uint64_t)i * (count - 1) / (INDEX_ENTRIES - 1));
     blocklist.seek((uint32_t)pos * HASH_BYTES);
     blocklist.read(blIndex[i], HASH_BYTES);
   }
-  for (int i = 0; i < CACHE_SIZE; i++) cacheValid[i] = 0;
+}
+// numHashes == 0 means "DNS must not touch the flash list".
+static void retireBlocklist() {
+  StateGuard g; numHashes = 0;
+  if (blocklist) blocklist.close();
+}
+static void reopenBlocklist() {
+  retireBlocklist();
+  blocklist = LittleFS.open(BLOCKLIST_PATH, "r");
+  const uint32_t count = blocklist ? blocklist.size() / HASH_BYTES : 0;
+  buildFlashIndex(count);                 // unlocked: lookups continue meanwhile
+  StateGuard g; numHashes = count; clearCache();
 }
 
 static bool inFlash(uint64_t h) {
@@ -242,13 +266,16 @@ static bool removeDomain(DomainSet& set, const String& raw) {
   char d[DOMAIN_MAX + 1];
   if (!normalizeDomain(raw.c_str(), d)) return false;
   int i = indexIn(set, d); if (i < 0) return false;
-  for (; i < set.n - 1; i++) { set.dom[i] = set.dom[i + 1]; set.hash[i] = set.hash[i + 1]; }
-  set.n--; saveSet(set); return true;
+  { StateGuard g;
+    for (; i < set.n - 1; i++) { set.dom[i] = set.dom[i + 1]; set.hash[i] = set.hash[i + 1]; }
+    set.n--; }
+  saveSet(set); return true;
 }
 static bool insertDomain(DomainSet& set, const String& raw) {   // RAM only
   char d[DOMAIN_MAX + 1];
   if (!normalizeDomain(raw.c_str(), d) || set.n >= MAX_CUSTOM) return false;
   if (indexIn(set, d) >= 0) return true;
+  StateGuard g;
   set.dom[set.n] = d; set.hash[set.n] = fnv40(d, strlen(d)); set.n++; return true;
 }
 static bool addDomain(DomainSet& set, const String& raw) {
@@ -292,8 +319,9 @@ static void loadBanned() {
   f.close();
 }
 static void saveBanned() {
-  numBanned = 0;
-  for (int i = 0; i < numClients && numBanned < MAX_BAN; i++) if (clients[i].banned) bannedIP[numBanned++] = clients[i].ip;
+  { StateGuard g;
+    numBanned = 0;
+    for (int i = 0; i < numClients && numBanned < MAX_BAN; i++) if (clients[i].banned) bannedIP[numBanned++] = clients[i].ip; }
   File f = LittleFS.open("/banned.txt", "w"); if (!f) return;
   for (int i = 0; i < numBanned; i++) { IPAddress ip(bannedIP[i]); f.println(ip.toString()); }
   f.close();
@@ -337,6 +365,7 @@ static const char*  upstreamSource = "built-in";
 // 0.0.0.0 and 255.255.255.255 parse as valid IPv4 but would silently stop all forwarding.
 static bool usableResolver(const IPAddress& ip) { return (uint32_t)ip != 0 && (uint32_t)ip != 0xFFFFFFFF; }
 static void upstreamApply() {
+  StateGuard g;
   const IPAddress self = WiFi.localIP();
   if (upstreamMode == UP_CUSTOM) { upstreamDns = upstreamSaved; upstreamSource = "custom"; return; }
   if (upstreamMode == UP_ROUTER) {
@@ -379,43 +408,46 @@ static int buildBlocked(int qend, uint16_t qtype) {
   const uint8_t ans[] = {0xC0,0x0C, 0,1, 0,1, 0,0,1,0x2C, 0,4, 0,0,0,0};
   memcpy(buf + qend, ans, sizeof(ans)); return qend + sizeof(ans);
 }
-// Forward to upstream and wait for the reply that actually belongs to THIS query.
-// Issue #10: after one timeout the late reply used to sit in the socket and get relayed
-// to the next client (every answer shifted by one). Now: drain stale datagrams first,
-// send with a fresh random txid, and only accept a reply whose txid, question section,
-// and source address/port match. The client's own txid is restored on the way back.
-static int forwardUpstream(int qlen, int qend) {
-  upstreamCli.flush();                                   // release any half-read buffer
-  while (upstreamCli.parsePacket() > 0) upstreamCli.flush();   // drop stale late replies
-  const uint8_t cid0 = buf[0], cid1 = buf[1];
+// Forwarding never waits: the query is remembered and its reply relayed when it arrives.
+#ifndef MAX_PENDING
+#define MAX_PENDING 32
+#endif
+static PendingTable<MAX_PENDING> pending;
+
+static void reply(const IPAddress& to, uint16_t port, int len) {
+  dnsServer.beginPacket(to, port); dnsServer.write(buf, len); dnsServer.endPacket();
+}
+static void forwardUpstream(int qlen, int qend, const IPAddress& cip, uint16_t cport, const IPAddress& upstream) {
 #if defined(ESP8266)
   const uint16_t wid = (uint16_t)ESP.random();   // the ESP8266 core's EspClass has random()
 #else
   const uint16_t wid = (uint16_t)esp_random();    // ESP32's EspClass has no random()
 #endif
-  uint8_t q[260]; int ql = qend - 12;
-  const bool haveQ = ql > 0 && ql <= (int)sizeof(q) && qend <= qlen;
-  if (haveQ) memcpy(q, buf + 12, ql);
+  const uint16_t cid = (uint16_t)((buf[0] << 8) | buf[1]);
+  pending.add(wid, cid, (uint32_t)cip, cport, buf + 12, qend - 12, millis());
   buf[0] = wid >> 8; buf[1] = wid & 0xFF;
-  upstreamCli.beginPacket(upstreamDns, UPSTREAM_PORT); upstreamCli.write(buf, qlen); upstreamCli.endPacket();
-  const uint32_t t0 = millis();
-  while (millis() - t0 < 1000) {                         // deadline, not a retry count
-    int sz = upstreamCli.parsePacket();
-    if (sz <= 0) { delay(1); continue; }
-    const bool fromUp = upstreamCli.remoteIP() == upstreamDns && upstreamCli.remotePort() == UPSTREAM_PORT;
+  upstreamCli.beginPacket(upstream, UPSTREAM_PORT); upstreamCli.write(buf, qlen); upstreamCli.endPacket();
+}
+// Only a reply from the resolver, carrying an ID and question we sent, is relayed.
+static bool relayReplies() {
+  IPAddress upstream;
+  { StateGuard g; upstream = upstreamDns; }
+  bool did = false;
+  for (int budget = 0; budget < MAX_PENDING; budget++) {
+    int sz = upstreamCli.parsePacket(); if (sz <= 0) break;
+    did = true;
+    const bool fromUp = upstreamCli.remoteIP() == upstream && upstreamCli.remotePort() == UPSTREAM_PORT;
     int n = upstreamCli.read(buf, sizeof(buf));
     upstreamCli.flush();                                 // oversized datagram can't strand rx_buffer
-    if (!fromUp || n < 12 || sz > (int)sizeof(buf)) continue;
-    if (buf[0] != (wid >> 8) || buf[1] != (wid & 0xFF)) continue;
-    if (haveQ && (n < 12 + ql || memcmp(buf + 12, q, ql) != 0)) continue;
-    buf[0] = cid0; buf[1] = cid1;
-    return n;
+    PendingQuery q;
+    if (!fromUp || sz > (int)sizeof(buf) || !pending.take(buf, n, millis(), q)) continue;
+    buf[0] = q.clientId >> 8; buf[1] = q.clientId & 0xFF;
+    reply(IPAddress(q.ip), q.port, n);
   }
-  return 0;
+  return did;
 }
-// Drain a whole RX burst per call (capped, so web/OTA still get a turn) instead of
-// one packet per loop iteration. Returns true if any query was handled this call.
-static bool handleDns() {
+// Drain a whole RX burst per call (capped) instead of one packet per call.
+static bool handleQueriesIn() {
   bool did = false;
   for (int budget = 0; budget < 16; budget++) {
     int sz = dnsServer.parsePacket(); if (sz <= 0) break;
@@ -424,19 +456,34 @@ static bool handleDns() {
     int qlen = dnsServer.read(buf, sizeof(buf)); if (qlen < 13) continue;
     char domain[256]; uint16_t qtype = 0; int qend = qlen;
     size_t dl = parseQuery(buf, qlen, domain, &qtype, &qend);
-    Dev* c = getClient((uint32_t)cip);
-    bool ban = c && c->banned;
-    bool listed = !ban && blockingOn && dl && !isAllowed(domain) && (numHashes || custom.n) && isBlocked(domain);
-    bool blocked = ban || listed;
-    if (dl) queries.add(domain, (uint32_t)cip, blocked, millis());
-    if (listed) recentBlocked.add(domain, (uint32_t)cip, true, millis());
-    int rlen;
-    if (blocked) { rlen = buildBlocked(qend, qtype); totalBlocked++; if (c) c->blocked++; }
-    else         { rlen = forwardUpstream(qlen, qend);     totalAllowed++; if (c) c->allowed++; }
-    if (rlen > 0) { dnsServer.beginPacket(cip, cport); dnsServer.write(buf, rlen); dnsServer.endPacket(); }
+    bool blocked; IPAddress upstream;
+    {
+      StateGuard g;
+      Dev* c = getClient((uint32_t)cip);
+      bool ban = c && c->banned;
+      bool listed = !ban && blockingOn && dl && !isAllowed(domain) && (numHashes || custom.n) && isBlocked(domain);
+      blocked = ban || listed;
+      if (dl) queries.add(domain, (uint32_t)cip, blocked, millis());
+      if (listed) recentBlocked.add(domain, (uint32_t)cip, true, millis());
+      if (blocked) { totalBlocked++; if (c) c->blocked++; }
+      else         { totalAllowed++; if (c) c->allowed++; }
+      upstream = upstreamDns;
+    }
+    if (blocked) reply(cip, cport, buildBlocked(qend, qtype));
+    else forwardUpstream(qlen, qend, cip, cport, upstream);
   }
   return did;
 }
+static bool handleDns() {
+  const bool answered = relayReplies();
+  return handleQueriesIn() || answered;
+}
+#if !defined(ESP8266)
+// Above loop()'s priority: a stuck web request cannot delay a lookup.
+static void dnsTask(void*) {
+  for (;;) if (!handleDns()) vTaskDelay(pdMS_TO_TICKS(1)); else taskYIELD();
+}
+#endif
 
 // ---------- web ----------
 static String macStr(const uint8_t* m) { char s[18]; snprintf(s, sizeof(s), "%02x:%02x:%02x:%02x:%02x:%02x", m[0],m[1],m[2],m[3],m[4],m[5]); return String(s); }
@@ -502,7 +549,11 @@ static void handleQueries() {
   if (!requireLogin()) return;
   web.setContentLength(CONTENT_LENGTH_UNKNOWN);
   web.send(200, "application/json", "[");
-  for (int i = 0; i < queries.size(); i++) web.sendContent((i ? "," : "") + entryJson(queries.at(i)));
+  for (int i = 0;; i++) {
+    String item;
+    { StateGuard g; if (i >= queries.size()) break; item = entryJson(queries.at(i)); }
+    web.sendContent((i ? "," : "") + item);      // sent unlocked
+  }
   web.sendContent("]");
   web.sendContent("");
 }
@@ -512,8 +563,11 @@ static void appendSet(String& j, const DomainSet& set) {
 static void handleStats() {
   if (!requireLogin()) return;
   uint32_t up = millis() / 1000;
+  String j;
+  {
+  StateGuard g;                                  // released before anything is sent
   char ut[24]; snprintf(ut, sizeof(ut), "%lud %luh %lum", up/86400, (up%86400)/3600, (up%3600)/60);
-  String j = "{\"ip\":\"" + WiFi.localIP().toString() + "\",\"blocked\":" + totalBlocked + ",\"allowed\":" + totalAllowed +
+  j = "{\"ip\":\"" + WiFi.localIP().toString() + "\",\"blocked\":" + totalBlocked + ",\"allowed\":" + totalAllowed +
              ",\"domains\":" + numHashes + ",\"rssi\":" + WiFi.RSSI() + ",\"temp\":" + String(temperatureRead(), 1) +
              ",\"heap\":" + ESP.getFreeHeap() + ",\"uptime\":\"" + ut + "\"" +
              ",\"dns\":\"" + upstreamDns.toString() + "\",\"dnsSource\":\"" + upstreamSource + "\"" +
@@ -530,6 +584,7 @@ static void handleStats() {
   j += "],\"recent\":[";
   for (int i = 0; i < recentBlocked.size(); i++) { j += (i ? "," : ""); j += entryJson(recentBlocked.at(i)); }
   j += "]}";
+  }
   web.send(200, "application/json", j);
 }
 // Upstream shipped every state-changing/OTA endpoint with zero authentication —
@@ -554,7 +609,11 @@ static bool requireAuth() {                 // state changes: CSRF header + logi
 static void replyDone(bool ok) { web.send(ok ? 200 : 400, "text/plain", ok ? "ok" : "rejected: invalid value or list full"); }
 static void handleBan() {
   if (!requireAuth()) return;
-  IPAddress ip; if (ip.fromString(web.arg("ip"))) { Dev* c = getClient((uint32_t)ip); if (c) { c->banned = !c->banned; saveBanned(); } }
+  IPAddress ip; if (ip.fromString(web.arg("ip"))) {
+    bool found = false;
+    { StateGuard g; Dev* c = getClient((uint32_t)ip); if (c) { c->banned = !c->banned; found = true; } }
+    if (found) saveBanned();
+  }
   web.send(200, "text/plain", "ok");
 }
 
@@ -564,11 +623,6 @@ static void handleBan() {
 // time (and survives a bad/truncated download). Only when space is short is the live
 // list freed first; then a rejected download leaves the device fail-open (forwarding,
 // no blocking) until the next good update.
-static void reopenBlocklist() {
-  blocklist = LittleFS.open(BLOCKLIST_PATH, "r");
-  numHashes = blocklist ? blocklist.size() / HASH_BYTES : 0;
-  buildFlashIndex();
-}
 static size_t fsFree() {
 #if defined(ESP8266)
   FSInfo i; LittleFS.info(i); return i.totalBytes - i.usedBytes;
@@ -582,8 +636,7 @@ static void beginBlocklistSwap(size_t expected) {    // expected = incoming size
   if (!expected && blocklist) expected = blocklist.size();   // unknown: assume similar size
   swapKeptLive = expected && fsFree() > expected + 16384;     // 16 KB littlefs slack
   if (!swapKeptLive) {                               // no room for both: free the old list
-    if (blocklist) blocklist.close();
-    numHashes = 0;
+    retireBlocklist();
     LittleFS.remove(BLOCKLIST_PATH);
   }
   Serial.printf("[swap] incoming ~%u B, free %u B -> %s\n", (unsigned)expected, (unsigned)fsFree(),
@@ -612,7 +665,7 @@ static bool validBlocklistFile(const char* path, size_t expectSize, String& why)
 static bool commitNewBlocklist(size_t expectSize, String& why) {   // /blocklist.new -> live
   bool ok = validBlocklistFile("/blocklist.new", expectSize, why);
   if (ok) {
-    if (blocklist) blocklist.close();
+    retireBlocklist();
     LittleFS.remove(BLOCKLIST_PATH);
     LittleFS.rename("/blocklist.new", BLOCKLIST_PATH);
   } else {
@@ -951,12 +1004,8 @@ void setup() {
 #else
   if (!LittleFS.begin(true)) Serial.println("LittleFS FAILED");
 #endif
-  blocklist = LittleFS.open(BLOCKLIST_PATH, "r");
-  if (blocklist) {
-    numHashes = blocklist.size() / HASH_BYTES;
-    Serial.printf("blocklist: %u domains\n", numHashes);
-    buildFlashIndex();
-  }
+  reopenBlocklist();
+  Serial.printf("blocklist: %u domains\n", numHashes);
   loadSet(custom); loadSet(allowed); loadNames(); loadBanned(); loadUpdateCfg(); upstreamLoad();
   Serial.printf("custom: %d, allowed: %d, banned: %d\n", custom.n, allowed.n, numBanned);
   Serial.printf("[mem] free heap %u bytes\n", (unsigned)ESP.getFreeHeap());
@@ -1033,6 +1082,9 @@ void setup() {
     ArduinoOTA.onError([](ota_error_t e) { if (e == OTA_AUTH_ERROR) lockouts.recordFailure(OTA_CLIENT, millis()); });
     ArduinoOTA.begin();
   }
+#if !defined(ESP8266)
+  if (xTaskCreate(dnsTask, "dns", 8192, nullptr, 2, nullptr) != pdPASS) { Serial.println("DNS task FAILED"); ESP.restart(); }
+#endif
   Serial.printf("DNS :53 + dashboard :80%s up\n", hasAdminPassword() ? " + OTA" : "");
 }
 
@@ -1040,7 +1092,11 @@ void loop() {
   pollResetButton();
   if (hasAdminPassword() && !lockouts.isLocked(OTA_CLIENT, millis())) ArduinoOTA.handle();
   web.handleClient();
+#if defined(ESP8266)
   bool busy = handleDns();
+#else
+  const bool busy = false;                 // DNS has its own task
+#endif
   if (!blockingOn && resumeAt && (int32_t)(millis() - resumeAt) >= 0) { blockingOn = true; resumeAt = 0; }
   if (updateUrl.length()) {               // periodic remote blocklist auto-update
     uint32_t now = millis();

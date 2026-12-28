@@ -1,0 +1,51 @@
+// Pure DNS bookkeeping: no Arduino calls, so it is unit-tested on the host.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+static const uint32_t PENDING_TIMEOUT_MS = 3000;
+
+struct PendingQuery {
+  bool active;
+  uint16_t upstreamId, clientId, port, questionLen;
+  uint32_t ip, when;
+  uint64_t question;          // hash of the question section, so a reply must match it
+};
+
+// Queries sent upstream and not yet answered, so nobody waits for anybody else's reply.
+// Fixed size: when full, the oldest is forgotten and that client simply retries.
+template <int N>
+class PendingTable {
+public:
+  void add(uint16_t upstreamId, uint16_t clientId, uint32_t ip, uint16_t port,
+           const uint8_t* question, int len, uint32_t now) {
+    int slot = 0;
+    for (int i = 0; i < N; i++) {
+      if (!slots[i].active) { slot = i; break; }
+      if (now - slots[i].when > now - slots[slot].when) slot = i;
+    }
+    slots[slot] = {true, upstreamId, clientId, port, (uint16_t)len, ip, now, hash(question, len)};
+  }
+
+  // `reply` is a whole DNS message. Fills `out` and frees the slot when it answers one.
+  bool take(const uint8_t* reply, int len, uint32_t now, PendingQuery& out) {
+    if (len < 12) return false;
+    const uint16_t id = (uint16_t)((reply[0] << 8) | reply[1]);
+    for (int i = 0; i < N; i++) {
+      PendingQuery& p = slots[i];
+      if (!p.active || p.upstreamId != id || now - p.when > PENDING_TIMEOUT_MS) continue;
+      if (len < 12 + p.questionLen || hash(reply + 12, p.questionLen) != p.question) continue;
+      out = p; p.active = false;
+      return true;
+    }
+    return false;
+  }
+
+private:
+  static uint64_t hash(const uint8_t* b, int len) {   // FNV-1a
+    uint64_t h = 0xcbf29ce484222325ULL;
+    for (int i = 0; i < len; i++) { h ^= b[i]; h *= 0x100000001b3ULL; }
+    return h;
+  }
+  PendingQuery slots[N] = {};
+};

@@ -2,8 +2,22 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 static const uint32_t PENDING_TIMEOUT_MS = 3000;
+
+// A standard query with one question. Replies must be ignored: answering them lets a
+// forged packet bounce between two servers forever.
+inline bool isPlainQuery(const uint8_t* pkt, int len) {
+  return len >= 12 && (pkt[2] & 0xF8) == 0 && pkt[4] == 0 && pkt[5] == 1;
+}
+
+// Cuts a reply that did not fit down to header and question, flagged as truncated.
+inline int truncateReply(uint8_t* reply, int questionLen) {
+  reply[2] |= 0x02;
+  memset(reply + 6, 0, 6);
+  return 12 + questionLen;
+}
 
 struct PendingQuery {
   bool active;

@@ -409,6 +409,7 @@ static int buildBlocked(int qend, uint16_t qtype) {
   memcpy(buf + qend, ans, sizeof(ans)); return qend + sizeof(ans);
 }
 // Forwarding never waits: the query is remembered and its reply relayed when it arrives.
+static const int MAX_UDP_REPLY = 1460;   // NetworkUDP cuts longer datagrams without saying
 #ifndef MAX_PENDING
 #define MAX_PENDING 32
 #endif
@@ -440,7 +441,8 @@ static bool relayReplies() {
     int n = upstreamCli.read(buf, sizeof(buf));
     upstreamCli.flush();                                 // oversized datagram can't strand rx_buffer
     PendingQuery q;
-    if (!fromUp || sz > (int)sizeof(buf) || !pending.take(buf, n, millis(), q)) continue;
+    if (!fromUp || !pending.take(buf, n, millis(), q)) continue;
+    if (sz >= MAX_UDP_REPLY) n = truncateReply(buf, q.questionLen);
     buf[0] = q.clientId >> 8; buf[1] = q.clientId & 0xFF;
     reply(IPAddress(q.ip), q.port, n);
   }
@@ -453,7 +455,7 @@ static bool handleQueriesIn() {
     int sz = dnsServer.parsePacket(); if (sz <= 0) break;
     did = true;
     IPAddress cip = dnsServer.remoteIP(); uint16_t cport = dnsServer.remotePort();
-    int qlen = dnsServer.read(buf, sizeof(buf)); if (qlen < 13) continue;
+    int qlen = dnsServer.read(buf, sizeof(buf)); if (qlen < 13 || !isPlainQuery(buf, qlen)) continue;
     char domain[256]; uint16_t qtype = 0; int qend = qlen;
     size_t dl = parseQuery(buf, qlen, domain, &qtype, &qend);
     bool blocked; IPAddress upstream;
@@ -479,9 +481,10 @@ static bool handleDns() {
   return handleQueriesIn() || answered;
 }
 #if !defined(ESP8266)
-// Above loop()'s priority: a stuck web request cannot delay a lookup.
+// Above loop()'s priority: a stuck web request cannot delay a lookup. It must still sleep
+// after every bounded pass, or a flood of queries would starve loop() (web, OTA, BOOT).
 static void dnsTask(void*) {
-  for (;;) if (!handleDns()) vTaskDelay(pdMS_TO_TICKS(1)); else taskYIELD();
+  for (;;) { handleDns(); vTaskDelay(1); }
 }
 #endif
 

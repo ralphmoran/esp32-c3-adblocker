@@ -40,10 +40,29 @@ static void test_full_table_drops_the_oldest() {
   TEST_ASSERT_FALSE(t.take(REPLY, sizeof(REPLY), 301, q));
 }
 
+static void test_only_plain_queries_are_accepted() {
+  uint8_t q[12] = {0,1, 0x01,0x00, 0,1, 0,0, 0,0, 0,0};
+  TEST_ASSERT_TRUE(isPlainQuery(q, 12));
+  TEST_ASSERT_FALSE(isPlainQuery(q, 11));
+  q[2] = 0x81; TEST_ASSERT_FALSE(isPlainQuery(q, 12));          // a response
+  q[2] = 0x29; TEST_ASSERT_FALSE(isPlainQuery(q, 12));          // opcode 5, update
+  q[2] = 0x01; q[5] = 2; TEST_ASSERT_FALSE(isPlainQuery(q, 12));  // two questions
+}
+
+static void test_oversized_reply_is_cut_to_the_question() {
+  uint8_t r[sizeof(REPLY)]; memcpy(r, REPLY, sizeof(r)); r[7] = 9; r[11] = 1;
+  TEST_ASSERT_EQUAL_INT((int)sizeof(REPLY), truncateReply(r, QL));
+  TEST_ASSERT_EQUAL_HEX8(0x83, r[2]);                           // truncated flag set
+  TEST_ASSERT_EQUAL_UINT8(1, r[5]);
+  TEST_ASSERT_EQUAL_UINT8(0, r[7]); TEST_ASSERT_EQUAL_UINT8(0, r[11]);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_reply_returns_to_its_client);
   RUN_TEST(test_wrong_id_question_or_late_reply_is_refused);
   RUN_TEST(test_full_table_drops_the_oldest);
+  RUN_TEST(test_only_plain_queries_are_accepted);
+  RUN_TEST(test_oversized_reply_is_cut_to_the_question);
   return UNITY_END();
 }

@@ -28,8 +28,7 @@
   #include "lwip/etharp.h"
   #include "lwip/netif.h"
 #endif
-#include "secrets.h"   // WIFI_SSID / WIFI_PASS — used only as a FALLBACK if no creds
-                       // have been provisioned via the captive portal (copy secrets.example.h)
+#include "auth.h"              // stored admin password + setup code (nothing compiled in)
 
 // ---- config ----
 #ifndef UPSTREAM_IP
@@ -403,7 +402,32 @@ static String htmlEscape(const String& s) {
 
 #include "page.h"   // dashboard HTML (PROGMEM) — see issue #6
 
+// ---------- login ----------
+static const char* ADMIN_USER = "admin";
+static LockoutTable lockouts;
+enum class Login { Ok, NoPassword, Locked, Denied };
+
+static Login checkLogin() {
+  if (!hasAdminPassword()) return Login::NoPassword;      // nothing stored = nothing allowed
+  const uint32_t ip = (uint32_t)web.client().remoteIP();
+  if (lockouts.isLocked(ip, millis())) return Login::Locked;
+  if (web.authenticate(ADMIN_USER, adminPassword())) { lockouts.recordSuccess(ip); return Login::Ok; }
+  if (web.hasHeader("Authorization")) lockouts.recordFailure(ip, millis());   // a browser's first try has none
+  return Login::Denied;
+}
+static void refuseLogin(Login why) {
+  if (why == Login::NoPassword) web.send(403, "text/plain", "Locked: no admin password. Hold BOOT for 5 seconds, then run setup.");
+  else if (why == Login::Locked) web.send(429, "text/plain", "Too many wrong passwords. Wait 30 seconds.");
+  else web.requestAuthentication();
+}
+static bool requireLogin() {
+  const Login result = checkLogin();
+  if (result != Login::Ok) refuseLogin(result);
+  return result == Login::Ok;
+}
+
 static void handleStats() {
+  if (!requireLogin()) return;
   uint32_t up = millis() / 1000;
   char ut[24]; snprintf(ut, sizeof(ut), "%lud %luh %lum", up/86400, (up%86400)/3600, (up%3600)/60);
   String j = "{\"ip\":\"" + WiFi.localIP().toString() + "\",\"blocked\":" + totalBlocked + ",\"allowed\":" + totalAllowed +
@@ -413,7 +437,6 @@ static void handleStats() {
              ",\"upurl\":\"" + jesc(updateUrl) + "\",\"upiv\":" + updateIntervalH + ",\"upstat\":\"" + jesc(updateStatus) + "\"" +
              ",\"blocking\":" + (blockingOn ? "true" : "false") +
              ",\"resumeIn\":" + (uint32_t)(!blockingOn && resumeAt ? (resumeAt - millis()) / 1000 : 0) +
-             ",\"defcreds\":" + ((strcmp(WEB_PASS, "CHANGE_ME_WEB_PASSWORD") == 0 || strcmp(OTA_PASS, "CHANGE_ME_OTA_PASSWORD") == 0) ? "true" : "false") +
              ",\"clients\":[";
   for (int i = 0; i < numClients; i++) { Dev& c = clients[i]; IPAddress ip(c.ip);
     j += (i ? "," : ""); j += "{\"ip\":\"" + ip.toString() + "\",\"mac\":\"" + macStr(c.mac) + "\",\"blocked\":" + c.blocked + ",\"allowed\":" + c.allowed + ",\"banned\":" + (c.banned?"true":"false") + "}"; }
@@ -437,11 +460,9 @@ static void handleStats() {
 // drive-by case without needing TLS, cookies, or a token endpoint.
 static const char* CSRF_HEADER = "X-Requested-With";
 static const char* CSRF_VALUE  = "c3-adblock";
-static bool requireAuth() {
+static bool requireAuth() {                 // state changes: CSRF header + login
   if (web.header(CSRF_HEADER) != CSRF_VALUE) { web.send(403, "text/plain", "missing CSRF header"); return false; }
-  if (web.authenticate(WEB_USER, WEB_PASS)) return true;
-  web.requestAuthentication();
-  return false;
+  return requireLogin();
 }
 static void handleBan() {
   if (!requireAuth()) return;
@@ -518,17 +539,21 @@ static bool commitNewBlocklist(size_t expectSize, String& why) {   // /blocklist
 // ---------- OTA blocklist update (browser upload) ----------
 static bool upOk = false;
 static String upWhy;
+static Login upLogin = Login::Denied;
 static bool upAuthOk = false;
 static File upFile;
 static void handleUploadDone() {
-  if (!upAuthOk) { web.requestAuthentication(); return; }
+  if (!upAuthOk) { refuseLogin(upLogin); return; }
+  upAuthOk = false;                                    // one authorisation per upload
+  upLogin = Login::Denied;
   web.send(upOk ? 200 : 500, "text/plain", upOk ? String("ok") : "rejected: " + upWhy);
 }
 static void handleUpload() {
   HTTPUpload& u = web.upload();
   switch (u.status) {
     case UPLOAD_FILE_START:
-      upAuthOk = web.header(CSRF_HEADER) == CSRF_VALUE && web.authenticate(WEB_USER, WEB_PASS);
+      upLogin = web.header(CSRF_HEADER) == CSRF_VALUE ? checkLogin() : Login::Denied;
+      upAuthOk = upLogin == Login::Ok;
       if (!upAuthOk) { Serial.println("[ota] blocklist upload: auth/CSRF check failed"); break; }
 #if defined(ESP8266)
       upOk = false; beginBlocklistSwap(0);            // size unknown here: estimated from the live list
@@ -551,6 +576,7 @@ static void handleUpload() {
       if (!upAuthOk) break;
       if (upFile) upFile.close();
       LittleFS.remove("/blocklist.new"); if (!swapKeptLive) reopenBlocklist();
+      upAuthOk = false;                                  // no reuse by a later request
       Serial.println("[ota] aborted");
       break;
   }
@@ -567,8 +593,12 @@ static void saveUpdateCfg() {
   File f = LittleFS.open("/update.cfg", "w"); if (!f) return;
   f.println(updateUrl); f.println(updateIntervalH); f.close();
 }
+#if !defined(ESP8266)
+#include "update_roots.h"
+#endif
 static bool fetchBlocklist(String url) {
   url.trim(); if (!url.length()) { updateStatus = "no url set"; return false; }
+  if (!url.startsWith("https://")) { updateStatus = "url must be https"; return false; }   // also covers old saved URLs
   Serial.printf("[remote] GET %s\n", url.c_str());
   WiFiClientSecure cs;
 #if defined(ESP8266)
@@ -580,13 +610,11 @@ static bool fetchBlocklist(String url) {
   cs.setBufferSizes(8192, 1024);   // trim BearSSL RAM (core default is 16384/512;
                                     // 2048 would overflow on a ~4 KB cert record)
 #else
-  cs.setInsecure();                // blocklist isn't secret -> skip cert pinning
+  cs.setCACert(UPDATE_ROOTS);      // reject forged servers
 #endif
-  WiFiClient cl;
   HTTPClient http; http.setTimeout(20000);
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);  // GitHub release -> CDN redirect
-  bool https = url.startsWith("https");
-  if (!(https ? http.begin(cs, url) : http.begin(cl, url))) { updateStatus = "begin failed"; return false; }
+  if (!http.begin(cs, url)) { updateStatus = "begin failed"; return false; }
   int code = http.GET();
   if (code != HTTP_CODE_OK) { http.end(); updateStatus = "HTTP " + String(code); Serial.printf("[remote] %s\n", updateStatus.c_str()); return false; }
   int len = http.getSize();
@@ -609,9 +637,12 @@ static bool fetchBlocklist(String url) {
 }
 
 // ---------- firmware OTA (browser upload of firmware.bin -> reboot) ----------
+static Login fwLogin = Login::Denied;
 static bool fwAuthOk = false;
 static void handleFwUpdateDone() {
-  if (!fwAuthOk) { web.requestAuthentication(); return; }
+  if (!fwAuthOk) { refuseLogin(fwLogin); return; }
+  fwAuthOk = false;                                    // a later file-less POST must not reboot us
+  fwLogin = Login::Denied;
   bool ok = !Update.hasError();
   web.send(ok ? 200 : 500, "text/plain", ok ? "ok, rebooting" : "firmware update failed");
   if (ok) { delay(300); ESP.restart(); }
@@ -619,7 +650,8 @@ static void handleFwUpdateDone() {
 static void handleFwUpload() {
   HTTPUpload& u = web.upload();
   if (u.status == UPLOAD_FILE_START) {
-    fwAuthOk = web.header(CSRF_HEADER) == CSRF_VALUE && web.authenticate(WEB_USER, WEB_PASS);
+    fwLogin = web.header(CSRF_HEADER) == CSRF_VALUE ? checkLogin() : Login::Denied;
+    fwAuthOk = fwLogin == Login::Ok;
     if (!fwAuthOk) { Serial.println("[fw-ota] auth/CSRF check failed, rejecting flash"); return; }
     Serial.printf("[fw-ota] %s\n", u.filename.c_str());
 #if defined(ESP8266)
@@ -647,27 +679,48 @@ static void handleFwUpload() {
 #else
     Update.abort();
 #endif
+    fwAuthOk = false;                                    // no reuse by a later request
     Serial.println("[fw-ota] aborted");
   }
 }
 
+// ---------- factory reset: hold BOOT for 5 s while running ----------
+// Not checked at power-on: holding BOOT then puts the chip in download mode.
+#if defined(ESP8266)
+static const int RESET_PIN = 0;     // ESP8266 FLASH button (GPIO0)
+#elif CONFIG_IDF_TARGET_ESP32C3
+static const int RESET_PIN = 9;     // C3 BOOT button
+#else
+static const int RESET_PIN = 0;     // classic ESP32 BOOT button (GPIO9 is a flash pin there)
+#endif
+static void forgetWiFi() { prefs.begin("wifi", false); prefs.clear(); prefs.end(); }
+static void pollResetButton() {
+  static uint32_t since = 0;
+  if (digitalRead(RESET_PIN) != LOW) { since = 0; return; }
+  if (!since) since = millis() | 1;
+  else if (millis() - since >= 5000) {
+    forgetWiFi(); clearAdminPassword();
+    Serial.println("[reset] WiFi and admin password cleared; release BOOT");
+    while (digitalRead(RESET_PIN) == LOW) delay(10);
+    ESP.restart();
+  }
+}
+
 // ---------- WiFi provisioning (captive portal) ----------
-// Try provisioned NVS creds first, then the compile-time secrets.h creds as a
-// fallback (so the maintainer's own device + source builders keep working). If
-// neither connects, fall through to the config portal.
+// Only credentials entered on the setup page are used; nothing is compiled in.
 static bool hasCreds() {
-  prefs.begin("wifi", true); bool nvs = prefs.getString("ssid", "").length() > 0; prefs.end();
-  return nvs || (WIFI_SSID && *WIFI_SSID && strcmp(WIFI_SSID, "YOUR_WIFI_SSID") != 0);
+  prefs.begin("wifi", true); const bool stored = prefs.getString("ssid", "").length() > 0; prefs.end();
+  return stored;
 }
 static bool connectWiFi() {
   prefs.begin("wifi", true);
   String ss = prefs.getString("ssid", "");
   String pw = prefs.getString("pass", "");
   prefs.end();
-  const char* ssid = ss.length() ? ss.c_str() : WIFI_SSID;
-  const char* pass = ss.length() ? pw.c_str() : WIFI_PASS;
-  if (!ssid || !*ssid || strcmp(ssid, "YOUR_WIFI_SSID") == 0) return false;  // unconfigured
-  Serial.printf("WiFi: connecting to \"%s\"%s\n", ssid, ss.length() ? " (provisioned)" : " (secrets.h)");
+  if (!ss.length()) return false;                     // unconfigured
+  const char* ssid = ss.c_str();
+  const char* pass = pw.c_str();
+  Serial.printf("WiFi: connecting to \"%s\"\n", ssid);
   WiFi.mode(WIFI_STA); WiFi.setSleep(false); WiFi.begin(ssid, pass);
 #if defined(WIFI_TX_POWER) && !defined(ESP8266)
   WiFi.setTxPower((wifi_power_t)WIFI_TX_POWER);    // e.g. -DWIFI_TX_POWER=WIFI_POWER_8_5dBm
@@ -689,34 +742,59 @@ static bool connectWiFi() {
   return WiFi.status() == WL_CONNECTED;
 }
 
-static void handlePortalRoot() {
+#define FIELD "style='width:100%;box-sizing:border-box;padding:11px;margin:6px 0;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#c9d1d9'"
+static String portalToken;   // per-boot form token: only a page we served can submit
+
+static void sendPortalPage(int code, const char* error) {
   String html =
     "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
     "<title>C3 AdBlock setup</title>"
     "<body style='font:16px system-ui,sans-serif;max-width:420px;margin:36px auto;padding:0 16px;background:#0d1117;color:#c9d1d9'>"
-    "<h2>&#128737; C3 AdBlock &mdash; WiFi setup</h2>"
-    "<p style='color:#8b949e'>Pick your network and enter its password. The device restarts and joins it.</p>"
-    "<form method=POST action=/wifisave>"
+    "<h2>&#128737; C3 AdBlock &mdash; setup</h2>";
+  if (*error) html += String("<p style='color:#f85149'>") + error + "</p>";   // fixed strings only
+  html += "<form method=POST action=/wifisave><input type=hidden name=t value='" + portalToken + "'>"
+    "<p style='color:#8b949e'>Your WiFi</p>"
     // A real <select> is usable on every phone; the datalist this used to be
     // renders an affordance in several in-app browsers but no list, so picking
     // a network looked impossible. Typing the name still covers hidden APs.
-    "<select name=s style='width:100%;box-sizing:border-box;padding:11px;margin:6px 0;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#c9d1d9'>" + portalOpts + "</select>"
-    "<input name=s2 placeholder='or type the WiFi name' style='width:100%;box-sizing:border-box;padding:11px;margin:6px 0;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#c9d1d9'>"
-    "<input name=p type=password placeholder='Password' style='width:100%;box-sizing:border-box;padding:11px;margin:6px 0;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#c9d1d9'>"
-    "<button style='width:100%;padding:12px;margin-top:8px;border-radius:6px;border:0;background:#3fb950;color:#000;font-weight:600;cursor:pointer'>Connect</button>"
-    "</form></body>";
-  web.send(200, "text/html", html);
+    "<select name=s " FIELD ">" + portalOpts + "</select>"
+    "<input name=s2 maxlength=32 placeholder='or type the WiFi name' " FIELD ">"
+    "<input name=p type=password maxlength=63 placeholder='WiFi password' " FIELD ">";
+  if (hasAdminPassword())
+    html += "<p style='color:#8b949e'>Current admin password, to allow this change</p>"
+            "<input name=a type=password maxlength=63 required placeholder='Admin password' " FIELD ">";
+  else
+    html += "<p style='color:#8b949e'>Create the admin password (user: admin), 8 to 63 characters</p>"
+            "<input name=a type=password minlength=8 maxlength=63 required autocomplete=new-password placeholder='New admin password' " FIELD ">"
+            "<input name=a2 type=password minlength=8 maxlength=63 required autocomplete=new-password placeholder='Repeat it' " FIELD ">";
+  html += "<button style='width:100%;padding:12px;margin-top:8px;border-radius:6px;border:0;background:#3fb950;color:#000;font-weight:600;cursor:pointer'>Save</button></form></body>";
+  web.sendHeader("Cache-Control", "no-store");
+  web.send(code, "text/html", html);
 }
+static void handlePortalRoot() { sendPortalPage(200, ""); }
 static void handleWifiSave() {
+  if (web.arg("t") != portalToken) { sendPortalPage(403, "Form expired. Try again."); return; }
   String ss = web.arg("s2"); ss.trim();          // typed name wins
   if (!ss.length()) ss = web.arg("s");           // ...otherwise the picked one
-  String pw = web.arg("p");
-  if (!ss.length()) { web.send(400, "text/plain", "missing WiFi name"); return; }
+  const String pw = web.arg("p"), admin = web.arg("a");
+  if (!ss.length() || ss.length() > 32) { sendPortalPage(400, "Enter a WiFi name."); return; }
+  if (pw.length() && (pw.length() < SECRET_MIN || pw.length() > SECRET_MAX)) { sendPortalPage(400, "WiFi password must be 8 to 63 characters."); return; }
+  if (hasAdminPassword()) {
+    const uint32_t ip = (uint32_t)web.client().remoteIP();
+    if (lockouts.isLocked(ip, millis())) { sendPortalPage(429, "Too many wrong passwords. Wait 30 seconds."); return; }
+    if (!samePassword(admin.c_str(), adminPassword())) { lockouts.recordFailure(ip, millis()); sendPortalPage(403, "Wrong admin password."); return; }
+    lockouts.recordSuccess(ip);
+  } else {
+    const PassError e = checkNewPassword(admin.c_str(), web.arg("a2").c_str());
+    if (e == PassError::Mismatch) { sendPortalPage(400, "Admin passwords do not match."); return; }
+    if (e != PassError::None) { sendPortalPage(400, "Admin password must be 8 to 63 characters."); return; }
+    if (!saveAdminPassword(admin)) { sendPortalPage(500, "Could not save the password."); return; }
+  }
   prefs.begin("wifi", false); prefs.putString("ssid", ss); prefs.putString("pass", pw); prefs.end();
   web.send(200, "text/html", "<!doctype html><meta charset=utf-8><body style='font:16px system-ui;text-align:center;margin-top:60px'>"
                              "&#9989; Saved. Restarting and joining <b>" + htmlEscape(ss) + "</b>&hellip;<br><br>"
                              "Reconnect your phone to your normal WiFi, then find the box at <b>c3adblock.local</b>.</body>");
-  delay(900); ESP.restart();
+  delay(900); ESP.restart();     // the one deliberate delay: let the reply leave before rebooting
 }
 // Never returns — blocks in the portal loop until creds are saved (then reboots).
 static void startConfigPortal() {
@@ -739,7 +817,18 @@ static void startConfigPortal() {
   }
   uint8_t mac[6]; WiFi.macAddress(mac);
   char ap[24]; snprintf(ap, sizeof(ap), "C3-AdBlock-%02X%02X", mac[4], mac[5]);
-  WiFi.mode(WIFI_AP); WiFi.softAP(ap);
+  const char* code = setupCode();                // radio is on: hardware RNG is valid
+  portalToken = String((uint32_t)
+#if defined(ESP8266)
+                       ESP.random()
+#else
+                       esp_random()
+#endif
+                       , HEX);
+  WiFi.mode(WIFI_AP);
+  if (!WiFi.softAP(ap, code)) {                  // WPA2; never fall back to an open hotspot
+    Serial.println("[setup] hotspot failed; restarting"); delay(3000); ESP.restart();
+  }
 #if !defined(ESP8266)
   WiFi.setTxPower(WIFI_POWER_8_5dBm);          // the phone is right next to it; also avoids the
 #endif                                         // C3 SuperMini antenna quirk that hides the AP (#50)
@@ -749,14 +838,14 @@ static void startConfigPortal() {
   web.on("/wifisave", HTTP_POST, handleWifiSave);
   web.onNotFound(handlePortalRoot);            // any captive-portal probe -> the form
   web.begin();
-  Serial.printf("\n[setup] No WiFi. Join open network \"%s\" and a setup page pops up (or http://%s)\n",
-                ap, apIP.toString().c_str());
+  Serial.printf("\n[setup] Join WiFi \"%s\" with setup code %s (page: http://%s)\n",
+                ap, code, apIP.toString().c_str());
   // A configured device that merely failed to join (router rebooting, weak signal) must not
   // get stuck here: if nobody is using the portal, reboot and retry WiFi every 3 minutes.
   const bool configured = hasCreds();
   uint32_t t0 = millis();
   while (true) {
-    dnsPortal.processNextRequest(); web.handleClient(); delay(2);
+    dnsPortal.processNextRequest(); web.handleClient(); pollResetButton(); delay(2);
     if (WiFi.softAPgetStationNum() > 0) t0 = millis();          // someone is setting it up
     if (configured && millis() - t0 > 180000UL) { Serial.println("[setup] retrying WiFi"); ESP.restart(); }
   }
@@ -780,18 +869,8 @@ void setup() {
   Serial.printf("custom: %d, banned: %d\n", numCustom, numBanned);
   Serial.printf("[mem] free heap %u bytes\n", (unsigned)ESP.getFreeHeap());
 
-  // Hold BOOT at power-on to wipe saved WiFi and force the setup portal.
-#if defined(ESP8266)
-  const int BOOT_PIN = 0;     // ESP8266 FLASH button (GPIO0)
-#elif CONFIG_IDF_TARGET_ESP32C3
-  const int BOOT_PIN = 9;     // C3 BOOT button
-#else
-  const int BOOT_PIN = 0;     // classic ESP32 BOOT button (GPIO9 is a flash pin there)
-#endif
-  pinMode(BOOT_PIN, INPUT_PULLUP);
-  if (digitalRead(BOOT_PIN) == LOW) { delay(60);
-    if (digitalRead(BOOT_PIN) == LOW) { prefs.begin("wifi", false); prefs.clear(); prefs.end();
-      Serial.println("[setup] BOOT held -> cleared saved WiFi"); } }
+  pinMode(RESET_PIN, INPUT_PULLUP);
+  loadAuth();
 
   if (!connectWiFi()) startConfigPortal();   // portal blocks + reboots on save; returns only when connected
   Serial.printf("WiFi up: %s\n", WiFi.localIP().toString().c_str());
@@ -799,10 +878,8 @@ void setup() {
   Serial.printf("upstream DNS: %s (%s)\n", upstreamDns.toString().c_str(), upstreamSource);
   if (MDNS.begin("c3adblock")) { MDNS.addService("http", "tcp", 80); Serial.println("dashboard: http://c3adblock.local"); }
 
-  if (strcmp(WEB_PASS, "CHANGE_ME_WEB_PASSWORD") == 0 || strcmp(OTA_PASS, "CHANGE_ME_OTA_PASSWORD") == 0)
-    Serial.println("[WARN] secrets.h still has placeholder WEB_PASS/OTA_PASS — those are public "
-                    "(they're in the repo's example file). Set real values before trusting this "
-                    "device on a network you don't fully control.");
+  if (!hasAdminPassword())
+    Serial.println("[setup] no admin password: blocking works, changes are locked. Hold BOOT 5 s to set one.");
 
   dnsServer.begin(DNS_PORT); upstreamCli.begin(0);
 #if defined(ESP8266)
@@ -810,7 +887,7 @@ void setup() {
 #else
   { const char* hdrs[] = { CSRF_HEADER }; web.collectHeaders(hdrs, 1); }
 #endif  // needed for requireAuth()'s CSRF check
-  web.on("/", []() { web.send_P(200, "text/html", PAGE); });
+  web.on("/", []() { if (requireLogin()) web.send_P(200, "text/html", PAGE); });
   web.on("/stats.json", handleStats);
   web.on("/ban", handleBan);
   web.on("/addblock", []() { if (!requireAuth()) return; addCustom(web.arg("d")); web.send(200, "text/plain", "ok"); });
@@ -823,13 +900,17 @@ void setup() {
   });
   web.on("/resume", []() { if (!requireAuth()) return; blockingOn = true; resumeAt = 0; web.send(200, "text/plain", "resumed"); });
   web.on("/forgetwifi", []() { if (!requireAuth()) return; web.send(200, "text/plain", "cleared — rebooting into setup portal");
-    prefs.begin("wifi", false); prefs.clear(); prefs.end(); delay(500); ESP.restart(); });
+    forgetWiFi(); delay(500); ESP.restart(); });
   web.on("/upload", HTTP_POST, handleUploadDone, handleUpload);      // blocklist OTA (auth inside handleUpload)
   web.on("/update", HTTP_POST, handleFwUpdateDone, handleFwUpload);  // firmware OTA (auth inside handleFwUpload)
   web.on("/fetchnow", []() { if (!requireAuth()) return; fetchBlocklist(updateUrl); web.send(200, "text/plain", updateStatus); });
   web.on("/setupdate", []() {
     if (!requireAuth()) return;
-    if (web.hasArg("u")) updateUrl = web.arg("u");
+    if (web.hasArg("u")) {
+      const String u = web.arg("u");
+      if (u.length() && !u.startsWith("https://")) { web.send(400, "text/plain", "update URL must be https://"); return; }
+      updateUrl = u;
+    }
     if (web.hasArg("h")) { updateIntervalH = web.arg("h").toInt(); if (updateIntervalH < 1) updateIntervalH = 1; }
     saveUpdateCfg(); web.send(200, "text/plain", "ok");
   });
@@ -849,14 +930,17 @@ void setup() {
     web.send(200, "text/plain", upstreamDns.toString());
   });
   web.begin();
-  ArduinoOTA.setHostname("c3adblock");   // pio run -t upload --upload-port c3adblock.local
-  ArduinoOTA.setPassword(OTA_PASS);      // network OTA was unauthenticated upstream
-  ArduinoOTA.begin();
-  Serial.println("DNS :53 + dashboard :80 + OTA up");
+  if (hasAdminPassword()) {              // no password = no network flashing
+    ArduinoOTA.setHostname("c3adblock");   // pio run -t upload --upload-port c3adblock.local
+    ArduinoOTA.setPassword(adminPassword());
+    ArduinoOTA.begin();
+  }
+  Serial.printf("DNS :53 + dashboard :80%s up\n", hasAdminPassword() ? " + OTA" : "");
 }
 
 void loop() {
-  ArduinoOTA.handle();
+  pollResetButton();
+  if (hasAdminPassword()) ArduinoOTA.handle();
   web.handleClient();
   bool busy = handleDns();
   if (!blockingOn && resumeAt && (int32_t)(millis() - resumeAt) >= 0) { blockingOn = true; resumeAt = 0; }

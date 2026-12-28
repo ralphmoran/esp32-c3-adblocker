@@ -22,9 +22,17 @@ jobs:
           path: ~/.platformio
           key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
       - run: pip install -U platformio
-      - name: Placeholder secrets (real ones are gitignored; the firmware falls back to the setup portal)
-        run: cp src/secrets.example.h src/secrets.h
       - run: pio run -e ${{ matrix.env }}
+
+  unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -U platformio
+      - run: pio test -e native
 
   blocklist-tool:
     runs-on: ubuntu-latest

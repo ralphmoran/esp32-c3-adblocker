@@ -1,6 +1,8 @@
 // EEPROM-backed stand-in for the ESP32 NVS "Preferences" API (ESP8266 port).
 // Implements only the calls this project uses: begin/end/clear/getString/putString.
-// Layout: byte 0 = magic, bytes 1..33 = ssid, bytes 34..98 = password.
+// Fixed layout, one magic byte per namespace so each can be written and cleared alone:
+//   wifi: magic @0,  ssid 1..33, pass 34..98      (unchanged from earlier firmware)
+//   auth: magic @99, admin 100..163, code 164..176
 #pragma once
 #include <Arduino.h>
 #include <EEPROM.h>
@@ -8,18 +10,9 @@
 class Preferences {
 public:
   bool begin(const char* ns, bool readOnly = false) {
-    (void)ns;
+    _auth = strcmp(ns, "auth") == 0;
     _readOnly = readOnly;
-    _ssid = "";
-    _pass = "";
-    EEPROM.begin(128);
-    if (EEPROM.read(0) == 0xA5) {
-      char tmp[65];
-      readStr(1, tmp, sizeof(tmp));
-      _ssid = tmp;
-      readStr(34, tmp, sizeof(tmp));
-      _pass = tmp;
-    }
+    EEPROM.begin(SIZE);
     return true;
   }
 
@@ -27,47 +20,44 @@ public:
 
   void clear() {
     if (_readOnly) return;
-    _ssid = "";
-    _pass = "";
-    write();
+    if (_auth) { putString("admin", ""); putString("code", ""); }
+    else       { putString("ssid", "");  putString("pass", ""); }
   }
 
   String getString(const char* key, const char* def = "") {
-    String k(key);
-    if (k == "ssid") return _ssid;
-    if (k == "pass") return _pass;
-    return String(def);
+    int addr; size_t n;
+    if (!field(key, addr, n) || EEPROM.read(magicAt()) != magic()) return String(def);
+    char tmp[65];
+    size_t i = 0;
+    for (; i < n - 1; i++) { tmp[i] = (char)EEPROM.read(addr + i); if (!tmp[i]) break; }
+    tmp[i] = 0;
+    return String(tmp);
   }
 
   void putString(const char* key, const String& value) {
-    if (_readOnly) return;
-    String k(key);
-    if (k == "ssid") { _ssid = value; write(); }
-    else if (k == "pass") { _pass = value; write(); }
+    int addr; size_t n;
+    if (_readOnly || !field(key, addr, n)) return;
+    if (EEPROM.read(magicAt()) != magic()) {           // first write: blank this namespace
+      for (int i = _auth ? 100 : 1; i < (_auth ? SIZE : 99); i++) EEPROM.write(i, 0);
+      EEPROM.write(magicAt(), magic());
+    }
+    for (size_t i = 0; i < n - 1; i++) EEPROM.write(addr + i, i < value.length() ? (uint8_t)value[i] : 0);
+    EEPROM.write(addr + n - 1, 0);
+    EEPROM.commit();
   }
 
 private:
-  bool _readOnly = false;
-  String _ssid, _pass;
+  static const int SIZE = 192;
+  bool _readOnly = false, _auth = false;
 
-  void readStr(int addr, char* out, size_t n) {
-    for (size_t i = 0; i < n - 1; i++) {
-      uint8_t c = EEPROM.read(addr + i);
-      if (!c) { out[i] = 0; return; }
-      out[i] = (char)c;
-    }
-    out[n - 1] = 0;
-  }
-
-  void writeStr(int addr, const String& s, size_t n) {
-    for (size_t i = 0; i < n - 1; i++) EEPROM.write(addr + i, i < s.length() ? (uint8_t)s[i] : 0);
-    EEPROM.write(addr + n - 1, 0);
-  }
-
-  void write() {
-    EEPROM.write(0, 0xA5);
-    writeStr(1, _ssid, 33);
-    writeStr(34, _pass, 65);
-    EEPROM.commit();
+  int magicAt() const { return _auth ? 99 : 0; }
+  uint8_t magic() const { return _auth ? 0xA6 : 0xA5; }
+  bool field(const char* key, int& addr, size_t& n) const {
+    const String k(key);
+    if (!_auth && k == "ssid")  { addr = 1;   n = 33; return true; }
+    if (!_auth && k == "pass")  { addr = 34;  n = 65; return true; }
+    if (_auth && k == "admin")  { addr = 100; n = 64; return true; }
+    if (_auth && k == "code")   { addr = 164; n = 13; return true; }
+    return false;
   }
 };

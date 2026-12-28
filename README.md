@@ -1,6 +1,5 @@
 # esp32-c3-adblock
 
-[日本語 README](README_JP.md)
 
 A **Pi-hole-style DNS ad-blocker** that runs on a **$2 ESP32-C3** — *no PSRAM required*.
 Also builds for the **ESP8266** (NodeMCU / D1 mini, 4 MB flash) — see [ESP8266 notes](#esp8266-notes).
@@ -128,15 +127,7 @@ One USB flash to get going — after that, **firmware and blocklist both update 
 > pinned in `platformio.ini` (newer ones build the C3 image too big for the OTA slot).
 
 ```bash
-# 1. copy the secrets template (gitignored, stays local) and edit it:
-#    - WIFI_SSID / WIFI_PASS are optional — leave the placeholders and use the
-#      on-device setup portal instead (below).
-#    - WEB_USER / WEB_PASS / OTA_PASS are NOT optional: they gate the dashboard's
-#      state-changing endpoints (/ban, /addblock, /upload, /update, /setupdate,
-#      /forgetwifi) and network OTA. Pick real values — these used to be wide
-#      open to anyone on the LAN.
-cp src/secrets.example.h src/secrets.h
-#    then edit src/secrets.h
+# 1. no secrets file: WiFi and the admin password are chosen on the setup page (below)
 
 # 2. build the blocklist hash table (default = StevenBlack base + Hagezi Light,
 #    ~100k entries, WhatsApp/social safe)
@@ -166,14 +157,16 @@ un-blocks that exact entry — it can't carve a subdomain out of a blocked paren
 can't be downloaded the build stops instead of silently producing a smaller list
 (`--allow-missing` to override).
 
-### WiFi setup (no re-flash needed)
+### First-time setup (no re-flash needed)
 
-If it can't connect (or you never set `secrets.h`), it starts an open access point
-**`C3-AdBlock-XXXX`** with a captive portal — join it from a phone, pick your network,
-type the password, done. To move it to a new network later: click **Forget WiFi** on
-the dashboard, or hold the **BOOT** button while powering on, and the setup portal
-comes back. (`/forgetwifi` requires auth now, so it's no longer a bare URL you can
-just visit — see Security below.)
+1. Open the serial monitor (`pio device monitor`) and note the **setup code**.
+2. Join the WPA2 hotspot **`C3-AdBlock-XXXX`**, using that code as its password.
+3. Pick your WiFi, enter its password, and create the admin password (user `admin`).
+
+The code is random per device and survives resets, so it can go on a label. To move to a
+new network, click **Forget WiFi** on the dashboard (the admin password is kept and is
+required to save). Forgot it? Hold **BOOT** for 5 seconds *while the device is running*:
+WiFi and password are erased. Holding BOOT during power-on enters download mode instead.
 
 Some C3 SuperMini boards have a poorly matched antenna and misbehave at full TX power
 (#50). The setup AP always runs at 8.5 dBm, and if the C3 can't join your WiFi at full
@@ -201,16 +194,17 @@ single-app partition table (no firmware OTA). Pick your tradeoff in `partitions.
 
 ## Security
 
-The dashboard's read-only view (`/`, `/stats.json`) stays open, but every
-state-changing endpoint requires **HTTP Basic Auth** (`WEB_USER`/`WEB_PASS` from
-`secrets.h`):
+The whole dashboard, including `/` and `/stats.json`, needs **HTTP Basic Auth**: user
+`admin` and the password chosen at setup. Nothing is compiled into the firmware. Five wrong
+passwords lock that client out for 30 seconds. State-changing endpoints:
 
 - `/ban`, `/addblock`, `/unblock`, `/forgetwifi`
 - `/upload`, `/update` (blocklist and firmware OTA)
 - `/setupdate`, `/fetchnow`
 
 Network OTA (`ArduinoOTA`, e.g. `pio run -t upload --upload-port c3adblock.local
---upload-protocol espota`) requires `OTA_PASS` from the same file.
+--upload-protocol espota`) requires the admin password:
+`PLATFORMIO_UPLOAD_FLAGS="--auth=YOUR_PASSWORD" pio run -t upload ...`
 
 Without this, anyone who could reach the device on the LAN could reflash it
 with arbitrary firmware or rewrite the blocklist with zero credentials — worth
@@ -238,18 +232,14 @@ now also requires a custom `X-Requested-With: c3-adblock` header, which a plain
 can, which is what the dashboard's own JS does) — this is why `/forgetwifi` is
 no longer a bare URL you can visit directly; use the dashboard button instead.
 
-**Default credentials:** if `secrets.h` still has the placeholder
-`CHANGE_ME_WEB_PASSWORD` / `CHANGE_ME_OTA_PASSWORD` values from
-`secrets.example.h`, the device boots with a "password" that's public (it's
-sitting in this repo's example file). The firmware logs a warning over serial
-and shows a banner on the dashboard when this is the case — but it will still
-boot and run, so don't skip setting real values in `secrets.h` before trusting
-this on a network you don't fully control.
+**No password, no changes:** a board upgraded from an older build keeps blocking, but
+refuses the dashboard and network OTA until you hold BOOT for 5 seconds and run setup.
 
-Out of scope for now: the WiFi setup portal's access point (`C3-AdBlock-XXXX`)
-is still open (unencrypted) by design — it needs to be joinable without knowing
-a password first. The real WiFi password you type into the portal is only as
-safe as that local radio link during the brief setup window.
+**Blocklist downloads** must be `https://` and, on ESP32 boards, are certificate-verified
+against the roots in `src/update_roots.h` (GitHub, Let's Encrypt, USERTrust, DigiCert).
+The ESP8266 build does not verify certificates. Passwords are stored unencrypted in flash.
+
+The dashboard is plain HTTP, so anyone able to sniff your LAN can read the password.
 
 ## Use it
 

@@ -1,0 +1,76 @@
+#include <unity.h>
+#include <string.h>
+#include "auth_rules.h"
+
+void setUp() {}
+void tearDown() {}
+
+static void test_new_password_rules() {
+  char long64[65]; memset(long64, 'a', 64); long64[64] = 0;
+  TEST_ASSERT_TRUE(checkNewPassword("abcdefg", "abcdefg") == PassError::TooShort);
+  TEST_ASSERT_TRUE(checkNewPassword(long64, long64) == PassError::TooLong);
+  TEST_ASSERT_TRUE(checkNewPassword("abcdefgh", "abcdefgi") == PassError::Mismatch);
+  TEST_ASSERT_TRUE(checkNewPassword("abcdefgh", "abcdefgh") == PassError::None);
+}
+
+static void test_same_password() {
+  TEST_ASSERT_TRUE(samePassword("secret123", "secret123"));
+  TEST_ASSERT_FALSE(samePassword("secret123", "secret12"));
+  TEST_ASSERT_FALSE(samePassword("secret123", "secret1234"));
+  TEST_ASSERT_FALSE(samePassword("", "a"));
+}
+
+static void test_locks_after_five_failures_per_client() {
+  LockoutTable t;
+  for (int i = 0; i < 4; i++) t.recordFailure(1, 1000);
+  TEST_ASSERT_FALSE(t.isLocked(1, 1000));
+  t.recordFailure(1, 1000);
+  TEST_ASSERT_TRUE(t.isLocked(1, 1000));
+  TEST_ASSERT_FALSE(t.isLocked(2, 1000));
+  TEST_ASSERT_FALSE(t.isLocked(1, 31000));
+}
+
+static void test_lock_survives_millis_wrap() {
+  LockoutTable t;
+  uint32_t now = 0xFFFFFF00u;
+  for (int i = 0; i < 5; i++) t.recordFailure(1, now);
+  TEST_ASSERT_TRUE(t.isLocked(1, now + 1000));      // wrapped past zero
+  TEST_ASSERT_FALSE(t.isLocked(1, now + 30000));
+}
+
+static void test_success_clears_failures() {
+  LockoutTable t;
+  for (int i = 0; i < 4; i++) t.recordFailure(1, 0);
+  t.recordSuccess(1);
+  t.recordFailure(1, 0);
+  TEST_ASSERT_FALSE(t.isLocked(1, 0));
+}
+
+static void test_locked_client_is_not_evicted_by_others() {
+  LockoutTable t;
+  for (int i = 0; i < 5; i++) t.recordFailure(1, 0);
+  for (uint32_t ip = 2; ip < 40; ip++) t.recordFailure(ip, 10);
+  TEST_ASSERT_TRUE(t.isLocked(1, 20));
+}
+
+static void test_setup_code_uses_unambiguous_alphabet() {
+  uint8_t rnd[SETUP_CODE_LEN] = {0, 31, 32, 63, 64, 100, 200, 255, 1, 2, 3, 4};
+  char code[SETUP_CODE_LEN + 1];
+  makeSetupCode(rnd, code);
+  TEST_ASSERT_EQUAL_UINT32(SETUP_CODE_LEN, strlen(code));
+  TEST_ASSERT_EQUAL_CHAR('A', code[0]);
+  TEST_ASSERT_EQUAL_CHAR('9', code[1]);
+  TEST_ASSERT_NULL(strpbrk(code, "IO01"));
+}
+
+int main() {
+  UNITY_BEGIN();
+  RUN_TEST(test_new_password_rules);
+  RUN_TEST(test_same_password);
+  RUN_TEST(test_locks_after_five_failures_per_client);
+  RUN_TEST(test_lock_survives_millis_wrap);
+  RUN_TEST(test_success_clears_failures);
+  RUN_TEST(test_locked_client_is_not_evicted_by_others);
+  RUN_TEST(test_setup_code_uses_unambiguous_alphabet);
+  return UNITY_END();
+}

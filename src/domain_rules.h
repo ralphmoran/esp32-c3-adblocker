@@ -55,29 +55,32 @@ inline bool parseMac(const char* s, uint8_t* mac) {
   return any != 0;
 }
 
-// The last blocked domains, in RAM only: no flash wear, nothing kept after a reboot.
-class RecentBlocked {
+// The last N distinct (domain, device, result) lookups, in RAM only: no flash wear,
+// nothing kept after a reboot. The size is fixed at compile time, so logging can never
+// run the board out of memory; when full, the least recently seen entry is replaced.
+template <int N>
+class QueryLog {
 public:
-  static const int CAPACITY = 20;
-  struct Entry { char domain[DOMAIN_MAX + 1]; uint32_t ip, when, count; };
+  struct Entry { char domain[DOMAIN_MAX + 1]; bool blocked; uint32_t ip, when, count; };
 
-  void add(const char* raw, uint32_t ip, uint32_t now) {
+  void add(const char* raw, uint32_t ip, bool blocked, uint32_t now) {
     char d[DOMAIN_MAX + 1];
     if (!normalizeDomain(raw, d)) return;
     int slot = -1;
-    for (int i = 0; i < used && slot < 0; i++) if (!strcmp(entries[i].domain, d)) slot = i;
+    for (int i = 0; i < used && slot < 0; i++)
+      if (entries[i].ip == ip && entries[i].blocked == blocked && !strcmp(entries[i].domain, d)) slot = i;
     if (slot < 0) {
-      if (used < CAPACITY) slot = used++;
-      else { slot = 0; for (int i = 1; i < CAPACITY; i++) if (now - entries[i].when > now - entries[slot].when) slot = i; }
+      if (used < N) slot = used++;
+      else { slot = 0; for (int i = 1; i < N; i++) if (now - entries[i].when > now - entries[slot].when) slot = i; }
       memcpy(entries[slot].domain, d, sizeof(d));
-      entries[slot].count = 0;
+      entries[slot].blocked = blocked; entries[slot].ip = ip; entries[slot].count = 0;
     }
-    entries[slot].ip = ip; entries[slot].when = now; entries[slot].count++;
+    entries[slot].when = now; entries[slot].count++;
   }
   int size() const { return used; }
   const Entry& at(int i) const { return entries[i]; }
 
 private:
-  Entry entries[CAPACITY] = {};
+  Entry entries[N] = {};
   int used = 0;
 };

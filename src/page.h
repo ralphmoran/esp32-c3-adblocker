@@ -32,6 +32,7 @@ th{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.04em
 .b{color:var(--bad)}.a{color:var(--ok)}.tag{border:1px solid var(--bad);color:var(--bad);border-radius:4px;padding:0 5px;font-size:11px}
 .end{text-align:right;white-space:nowrap}
 button,input,select{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:6px 11px}
+a{color:var(--ok)}a.btn{display:inline-block;color:var(--text);text-decoration:none;border:1px solid var(--line);border-radius:7px;padding:6px 11px;background:var(--bg)}
 button{cursor:pointer}button:hover{border-color:var(--mut)}button:disabled{opacity:.4;cursor:default}
 button.go{background:var(--ok);border-color:var(--ok);color:var(--bg);font-weight:600}
 button.ban,button.danger{color:var(--bad)}
@@ -54,8 +55,12 @@ button.ban,button.danger{color:var(--bad)}
 <div class=tw><table id=rb><thead><tr><th>Domain</th><th>Device</th><th>Times</th><th>Ago</th><th></th></tr></thead><tbody></tbody></table></div>
 </section>
 <section id=t-devices>
-<h2>Devices</h2>
-<div class=tw><table id=ct><thead><tr><th>Device</th><th>MAC</th><th>Blocked</th><th>Allowed</th><th></th></tr></thead><tbody></tbody></table></div>
+<div id=devlist><h2>Devices</h2><div class=mut>Open a device to see what it looked up.</div>
+<div class=tw><table id=ct><thead><tr><th>Device</th><th>MAC</th><th>Blocked</th><th>Allowed</th><th></th></tr></thead><tbody></tbody></table></div></div>
+<div id=devone hidden><p><a href=#devices>&larr; All devices</a></p><h2 id=devname></h2>
+<div class=mut>Recent domain names only, cleared on reboot. Allow and Block apply to every device.</div>
+<div class=row><select id=qres aria-label=Result><option value="">Blocked and allowed</option><option value=1>Blocked</option><option value=0>Allowed</option></select></div>
+<div class=tw><table id=qt><thead><tr><th>Domain</th><th>Result</th><th>Times</th><th>Ago</th><th></th></tr></thead><tbody></tbody></table></div></div>
 </section>
 <section id=t-domains>
 <h2>Allowed</h2><div class=mut>Never blocked, subdomains included.</div>
@@ -108,16 +113,25 @@ sys.innerHTML=[['Total blocked',fmt(s.blocked),'b'],['Total allowed',fmt(s.allow
 show(ct,s.clients.sort((a,b)=>(b.blocked+b.allowed)-(a.blocked+a.allowed)).map(c=>
 `<tr><td>${c.name?esc(c.name)+'<br><span class=mut>'+c.ip+'</span>':c.ip}${c.banned?' <span class=tag>BANNED</span>':''}</td><td>${c.mac}</td>
 <td class=b>${fmt(c.blocked)}</td><td class=a>${fmt(c.allowed)}</td>
-<td class=end><button class=ban data-ip="${c.ip}">${c.banned?'Unban':'Ban'}</button> <button class=nm data-mac="${c.mac}" data-name="${esc(c.name)}">Name</button></td></tr>`),'no devices yet');
+<td class=end><a class=btn href="#devices/${c.ip}">Activity</a> <button class=ban data-ip="${c.ip}">${c.banned?'Unban':'Ban'}</button> <button class=nm data-mac="${c.mac}" data-name="${esc(c.name)}">Name</button></td></tr>`),'no devices yet');
 let who=Object.fromEntries(s.clients.map(c=>[c.ip,c.name||c.ip]));
 show(rb,s.recent.sort((a,b)=>a.ago-b.ago).map(r=>`<tr><td>${esc(r.d)}</td><td>${esc(who[r.ip]||r.ip)}</td><td>${r.n}</td><td>${r.ago}s</td><td class=end><button class=alw data-d="${esc(r.d)}">Allow</button></td></tr>`),'nothing blocked yet');
 show(al,s.allow.map(d=>`<tr><td>${esc(d)}</td><td class=end><button class=unal data-d="${esc(d)}">remove</button></td></tr>`),'none yet');
 show(cl,s.custom.map(d=>`<tr><td>${esc(d)}</td><td class=end><button class=rmbtn data-d="${esc(d)}">remove</button></td></tr>`),'none yet');
+if(picked())await activity(who,picked());
 if(document.activeElement!=uurl)uurl.value=s.upurl||'';
 if(document.activeElement!=uiv)uiv.value=s.upiv||24;
 if(document.activeElement!=dnsip)dnsip.value=s.dns||'';
 dnsmsg.textContent=s.dnsSource||'';
 ustat.textContent=s.upstat||'—';}
+// "#devices/192.168.4.20" opens one device; anything else after the slash is ignored.
+function picked(){return(location.hash.match(/^#devices\/([0-9.]+)$/)||[])[1]}
+async function activity(who,ip){let q=await(await fetch('/queries.json')).json();
+devname.textContent=who[ip]&&who[ip]!==ip?who[ip]+' ('+ip+')':ip;
+show(qt,q.filter(e=>e.ip===ip&&(qres.value===''||e.b==qres.value)).sort((a,b)=>a.ago-b.ago).map(e=>
+`<tr><td>${esc(e.d)}</td><td class=${e.b?'b':'a'}>${e.b?'Blocked':'Allowed'}</td><td>${e.n}</td><td>${e.ago}s</td><td class=end><button data-u="${e.b?'/allow':'/addblock'}" data-d="${esc(e.d)}">${e.b?'Allow':'Block'}</button></td></tr>`),'no recent lookups');}
+qres.onchange=()=>{pages.qt=0;load()};
+qt.addEventListener('click',e=>{let u=e.target.dataset.u;if(u)act(u+'?d='+encodeURIComponent(e.target.dataset.d))});
 function addDom(){let d=dom.value.trim();if(d){fetch('/addblock?d='+encodeURIComponent(d),{headers:CSRF_HDRS}).then(()=>{dom.value='';load()})}}
 ct.addEventListener('click',e=>{if(e.target.classList.contains('ban'))fetch('/ban?ip='+e.target.dataset.ip,{headers:CSRF_HDRS}).then(load)});
 cl.addEventListener('click',e=>{if(e.target.classList.contains('rmbtn'))fetch('/unblock?d='+encodeURIComponent(e.target.dataset.d),{headers:CSRF_HDRS}).then(load)});
@@ -143,11 +157,12 @@ try{let r=await fetch('/upload',{method:'POST',headers:CSRF_HDRS,body:fd});upmsg
 catch(_){upmsg.textContent='✗ upload failed';}
 blf.value='';setTimeout(load,600);};
 // One tab per URL hash, so a reload stays where you were.
-function tab(){let want=location.hash.slice(1),links=[...document.querySelectorAll('nav a')];
+function tab(){let want=location.hash.slice(1).split('/')[0],links=[...document.querySelectorAll('nav a')];
 if(!links.some(a=>a.hash==='#'+want))want='overview';
 links.forEach(a=>a.classList.toggle('on',a.hash==='#'+want));
-document.querySelectorAll('section').forEach(e=>e.classList.toggle('on',e.id==='t-'+want));}
-addEventListener('hashchange',tab);tab();
+document.querySelectorAll('section').forEach(e=>e.classList.toggle('on',e.id==='t-'+want));
+devlist.hidden=!!picked();devone.hidden=!picked();pages.qt=0;qt.tBodies[0].innerHTML='';devname.textContent='';}
+addEventListener('hashchange',()=>{tab();poll()});tab();
 function poll(){load().then(()=>offline.style.display='none',()=>offline.style.display='block')}
 poll();setInterval(poll,3000);
 </script></body></html>)HTML";

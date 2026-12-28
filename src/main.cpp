@@ -90,7 +90,11 @@ struct DomainSet {           // user-managed domains, persisted one per line
 };
 DomainSet custom("/custom.txt");    // always blocked
 DomainSet allowed("/allow.txt");    // never blocked (overrides every list)
-RecentBlocked recent;
+#ifndef QUERY_LOG_SIZE
+#define QUERY_LOG_SIZE 100   // about 116 bytes each, reserved at boot
+#endif
+QueryLog<20> recentBlocked;           // kept apart so allowed traffic cannot push blocks out
+QueryLog<QUERY_LOG_SIZE> queries;     // everything, for the Activity tab
 static const int MAX_NAMES = 32;
 struct DeviceName { uint8_t mac[6]; char name[NAME_MAX_LEN + 1]; };
 DeviceName names[MAX_NAMES]; int numNames = 0;
@@ -423,8 +427,9 @@ static bool handleDns() {
     Dev* c = getClient((uint32_t)cip);
     bool ban = c && c->banned;
     bool listed = !ban && blockingOn && dl && !isAllowed(domain) && (numHashes || custom.n) && isBlocked(domain);
-    if (listed) recent.add(domain, (uint32_t)cip, millis());
     bool blocked = ban || listed;
+    if (dl) queries.add(domain, (uint32_t)cip, blocked, millis());
+    if (listed) recentBlocked.add(domain, (uint32_t)cip, true, millis());
     int rlen;
     if (blocked) { rlen = buildBlocked(qend, qtype); totalBlocked++; if (c) c->blocked++; }
     else         { rlen = forwardUpstream(qlen, qend);     totalAllowed++; if (c) c->allowed++; }
@@ -485,6 +490,22 @@ static bool requireLogin() {
   return result == Login::Ok;
 }
 
+// Domains in a log entry passed normalizeDomain(), so they need no JSON escaping.
+template <typename E>
+static String entryJson(const E& e) {
+  return String("{\"d\":\"") + e.domain + "\",\"ip\":\"" + IPAddress(e.ip).toString() + "\",\"b\":" + (e.blocked ? 1 : 0) +
+         ",\"n\":" + e.count + ",\"ago\":" + (millis() - e.when) / 1000 + "}";
+}
+// Sent one entry at a time: no multi-kilobyte string on the heap. Fetched only while
+// the Activity tab is open.
+static void handleQueries() {
+  if (!requireLogin()) return;
+  web.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  web.send(200, "application/json", "[");
+  for (int i = 0; i < queries.size(); i++) web.sendContent((i ? "," : "") + entryJson(queries.at(i)));
+  web.sendContent("]");
+  web.sendContent("");
+}
 static void appendSet(String& j, const DomainSet& set) {
   for (int i = 0; i < set.n; i++) { j += (i ? "," : ""); j += "\"" + jesc(set.dom[i]) + "\""; }
 }
@@ -507,10 +528,7 @@ static void handleStats() {
   j += "],\"allow\":[";
   appendSet(j, allowed);
   j += "],\"recent\":[";
-  for (int i = 0; i < recent.size(); i++) {
-    const RecentBlocked::Entry& e = recent.at(i);
-    j += (i ? "," : ""); j += String("{\"d\":\"") + e.domain + "\",\"ip\":\"" + IPAddress(e.ip).toString() + "\",\"n\":" + e.count + ",\"ago\":" + (millis() - e.when) / 1000 + "}";
-  }
+  for (int i = 0; i < recentBlocked.size(); i++) { j += (i ? "," : ""); j += entryJson(recentBlocked.at(i)); }
   j += "]}";
   web.send(200, "application/json", j);
 }
@@ -963,6 +981,7 @@ void setup() {
 #endif  // needed for requireAuth()'s CSRF check
   web.on("/", []() { if (requireLogin()) web.send_P(200, "text/html", PAGE); });
   web.on("/stats.json", handleStats);
+  web.on("/queries.json", handleQueries);
   web.on("/ban", handleBan);
   // The newest choice wins: blocking a domain drops its allow entry, and vice versa.
   web.on("/addblock", []() { if (!requireAuth()) return; removeDomain(allowed, web.arg("d")); replyDone(addDomain(custom, web.arg("d"))); });

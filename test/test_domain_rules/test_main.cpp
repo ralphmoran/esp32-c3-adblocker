@@ -28,24 +28,29 @@ static void test_clean_device_name() {
   TEST_ASSERT_EQUAL_STRING("", out);
 }
 
-static void test_recent_counts_repeats_and_evicts_oldest() {
-  RecentBlocked r;
-  r.add("a.com", 1, 100);
-  r.add("a.com", 2, 200);
-  TEST_ASSERT_EQUAL_INT(1, r.size());
-  TEST_ASSERT_EQUAL_UINT32(2, r.at(0).count);
-  TEST_ASSERT_EQUAL_UINT32(2, r.at(0).ip);
-  char name[16];
-  for (int i = 1; i < RecentBlocked::CAPACITY; i++) { snprintf(name, sizeof(name), "d%d.com", i); r.add(name, 1, 200 + i); }
-  r.add("new.com", 1, 1000);                       // full: a.com (t=200) is the oldest
-  TEST_ASSERT_EQUAL_INT(RecentBlocked::CAPACITY, r.size());
-  for (int i = 0; i < r.size(); i++) TEST_ASSERT_TRUE(strcmp(r.at(i).domain, "a.com") != 0);
+static void test_log_counts_repeats_per_device_and_result() {
+  QueryLog<4> log;
+  log.add("a.com", 1, true, 100);
+  log.add("www.A.com", 1, true, 200);          // same entry after normalising
+  log.add("a.com", 2, true, 300);              // other device
+  log.add("a.com", 1, false, 400);             // same device, allowed this time
+  TEST_ASSERT_EQUAL_INT(3, log.size());
+  TEST_ASSERT_EQUAL_UINT32(2, log.at(0).count);
+  TEST_ASSERT_EQUAL_UINT32(200, log.at(0).when);
 }
 
-static void test_recent_ignores_unsafe_names() {
-  RecentBlocked r;
-  r.add("evil\"}.com", 1, 1);
-  TEST_ASSERT_EQUAL_INT(0, r.size());
+static void test_log_never_grows_and_evicts_the_oldest() {
+  QueryLog<4> log;
+  char name[16];
+  for (int i = 0; i < 1000; i++) { snprintf(name, sizeof(name), "d%d.com", i); log.add(name, 1, false, i); }
+  TEST_ASSERT_EQUAL_INT(4, log.size());
+  for (int i = 0; i < log.size(); i++) TEST_ASSERT_TRUE(log.at(i).when >= 996);
+}
+
+static void test_log_ignores_unsafe_names() {
+  QueryLog<4> log;
+  log.add("evil\"}.com", 1, true, 1);
+  TEST_ASSERT_EQUAL_INT(0, log.size());
 }
 
 static void test_parse_mac() {
@@ -65,7 +70,8 @@ int main() {
   RUN_TEST(test_parse_mac);
   RUN_TEST(test_normalize_domain);
   RUN_TEST(test_clean_device_name);
-  RUN_TEST(test_recent_counts_repeats_and_evicts_oldest);
-  RUN_TEST(test_recent_ignores_unsafe_names);
+  RUN_TEST(test_log_counts_repeats_per_device_and_result);
+  RUN_TEST(test_log_never_grows_and_evicts_the_oldest);
+  RUN_TEST(test_log_ignores_unsafe_names);
   return UNITY_END();
 }

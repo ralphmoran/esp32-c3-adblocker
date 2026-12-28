@@ -20,15 +20,16 @@ jobs:
         with:
           python-version: "3.12"
       - name: Build default blocklist (fails if any source is unreachable)
-        # Largest list that fits the 4 MB board: Hagezi Multi, else Pro mini once it outgrows the slot.
+        # Devices keep the old list while writing the new one, so it must stay under half
+        # of the 1.3 MB filesystem: Hagezi Pro mini if it fits, else the StevenBlack base.
         run: |
           set -o pipefail
           H=https://raw.githubusercontent.com
           BASE=$H/StevenBlack/hosts/master/hosts
           LIST=$H/hagezi/dns-blocklists/main/wildcard
-          python3 tools/build_blocklist.py blocklist.bin $BASE $LIST/multi-onlydomains.txt
-          if [ "$(stat -c%s blocklist.bin)" -ge 1300000 ]; then
-            python3 tools/build_blocklist.py blocklist.bin $BASE $LIST/pro.mini-onlydomains.txt
+          python3 tools/build_blocklist.py blocklist.bin $BASE $LIST/pro.mini-onlydomains.txt
+          if [ "$(stat -c%s blocklist.bin)" -ge 650000 ]; then
+            python3 tools/build_blocklist.py blocklist.bin $BASE
           fi
       - name: Sanity checks
         run: |
@@ -36,7 +37,7 @@ jobs:
           echo "size=$size bytes"
           test $((size % 5)) -eq 0                  # whole 40-bit entries
           test "$size" -gt 250000                   # >50k entries, catches a silently shrunk list
-          test "$size" -lt 1300000                  # fits the dual-OTA filesystem partition
+          test "$size" -lt 650000                   # updatable over WiFi
       - name: Publish to the 'blocklist' release
         env:
           GH_TOKEN: ${{ github.token }}

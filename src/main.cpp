@@ -26,6 +26,8 @@
   #include <Update.h>           // firmware OTA
   #include <Preferences.h>      // NVS store for provisioned WiFi creds
   #include "lwip/etharp.h"
+  #include "lwip/sockets.h"
+  #include "esp_task.h"          // ESP_TASK_TCPIP_PRIO
   #include "lwip/netif.h"
 #endif
 #include "auth.h"              // stored admin password + setup code (nothing compiled in)
@@ -62,7 +64,10 @@ static const uint64_t HASH_MASK = (1ULL << (HASH_BYTES * 8)) - 1;
 #endif
 
 // ---- globals ----
-WiFiUDP dnsServer, upstreamCli;
+#if defined(ESP8266)
+WiFiUDP dnsServer;
+#endif
+WiFiUDP upstreamCli;
 WebServer web(80);
 File blocklist;
 uint32_t numHashes = 0, totalBlocked = 0, totalAllowed = 0;
@@ -337,11 +342,16 @@ static void getMac(uint32_t ip, uint8_t* mac) {
   (void)ip;   // the ESP8266 exposes no ARP table; clients are identified by IP
 #endif
 }
+static bool macUnknown(const uint8_t* m) { return !(m[0] | m[1] | m[2] | m[3] | m[4] | m[5]); }
 static Dev* getClient(uint32_t ip) {          // never fails: a full table forgets the quietest
   const uint32_t now = millis();
   int slot = 0;
   for (int i = 0; i < numClients; i++) {
-    if (clients[i].ip == ip) { clients[i].lastSeen = now; return &clients[i]; }
+    if (clients[i].ip == ip) {
+      clients[i].lastSeen = now;
+      if (macUnknown(clients[i].mac)) getMac(ip, clients[i].mac);   // ARP may not have it at first sight
+      return &clients[i];
+    }
     if (now - clients[i].lastSeen > now - clients[slot].lastSeen) slot = i;
   }
   if (numClients < MAX_CLIENTS) slot = numClients++;
@@ -416,9 +426,60 @@ static const int MAX_UDP_REPLY = 1460;   // NetworkUDP cuts longer datagrams wit
 #endif
 static PendingTable<MAX_PENDING> pending;
 
+#if defined(ESP8266)
 static void reply(const IPAddress& to, uint16_t port, int len) {
   dnsServer.beginPacket(to, port); dnsServer.write(buf, len); dnsServer.endPacket();
 }
+static void listenDns() { dnsServer.begin(DNS_PORT); }
+// Copies the next waiting query into buf; 0 when there is none.
+static int nextQuery(IPAddress& from, uint16_t& port) {
+  if (dnsServer.parsePacket() <= 0) return 0;
+  from = dnsServer.remoteIP(); port = dnsServer.remotePort();
+  return dnsServer.read(buf, sizeof(buf));
+}
+#else
+// The prebuilt IP stack keeps only six unread datagrams per socket, so a page loading
+// many names lost most of them. A small task above the stack's priority moves each one
+// into a longer queue the moment it lands.
+static const int MAX_QUERY = 512;        // queries are tiny; anything longer is dropped
+static const int QUERY_QUEUE = 24;
+struct Incoming { uint32_t ip; uint16_t port, len; uint8_t data[MAX_QUERY]; };
+static QueueHandle_t incoming;
+static int dnsSock = -1;
+
+static void receiveTask(void*) {
+  static Incoming in;
+  for (;;) {
+    sockaddr_in from = {}; socklen_t size = sizeof(from);
+    const int n = lwip_recvfrom(dnsSock, in.data, sizeof(in.data), 0, (sockaddr*)&from, &size);
+    if (n <= 0) { vTaskDelay(1); continue; }
+    in.ip = from.sin_addr.s_addr; in.port = ntohs(from.sin_port); in.len = n;
+    xQueueSend(incoming, &in, 0);                  // full: drop, the client retries
+  }
+}
+static void reply(const IPAddress& to, uint16_t port, int len) {
+  sockaddr_in a = {};
+  a.sin_family = AF_INET; a.sin_port = htons(port); a.sin_addr.s_addr = (uint32_t)to;
+  lwip_sendto(dnsSock, buf, len, 0, (sockaddr*)&a, sizeof(a));
+}
+static void listenDns() {
+  sockaddr_in a = {};
+  a.sin_family = AF_INET; a.sin_port = htons(DNS_PORT); a.sin_addr.s_addr = htonl(INADDR_ANY);
+  dnsSock = lwip_socket(AF_INET, SOCK_DGRAM, 0);
+  incoming = xQueueCreate(QUERY_QUEUE, sizeof(Incoming));
+  if (dnsSock < 0 || !incoming || lwip_bind(dnsSock, (sockaddr*)&a, sizeof(a)) < 0 ||
+      xTaskCreate(receiveTask, "dnsrx", 3072, nullptr, ESP_TASK_TCPIP_PRIO + 1, nullptr) != pdPASS) {
+    Serial.println("DNS listen FAILED"); delay(3000); ESP.restart();
+  }
+}
+static int nextQuery(IPAddress& from, uint16_t& port) {
+  static Incoming in;
+  if (xQueueReceive(incoming, &in, 0) != pdTRUE) return 0;
+  from = IPAddress(in.ip); port = in.port;
+  memcpy(buf, in.data, in.len);
+  return in.len;
+}
+#endif
 static void forwardUpstream(int qlen, int qend, const IPAddress& cip, uint16_t cport, const IPAddress& upstream) {
 #if defined(ESP8266)
   const uint16_t wid = (uint16_t)ESP.random();   // the ESP8266 core's EspClass has random()
@@ -452,11 +513,11 @@ static bool relayReplies() {
 // Drain a whole RX burst per call (capped) instead of one packet per call.
 static bool handleQueriesIn() {
   bool did = false;
-  for (int budget = 0; budget < 16; budget++) {
-    int sz = dnsServer.parsePacket(); if (sz <= 0) break;
+  for (int budget = 0; budget < 32; budget++) {
+    IPAddress cip; uint16_t cport;
+    const int qlen = nextQuery(cip, cport); if (qlen <= 0) break;
     did = true;
-    IPAddress cip = dnsServer.remoteIP(); uint16_t cport = dnsServer.remotePort();
-    int qlen = dnsServer.read(buf, sizeof(buf)); if (qlen < 13 || !isPlainQuery(buf, qlen)) continue;
+    if (qlen < 13 || !isPlainQuery(buf, qlen)) continue;
     char domain[256]; uint16_t qtype = 0; int qend = qlen;
     size_t dl = parseQuery(buf, qlen, domain, &qtype, &qend);
     bool blocked; IPAddress upstream;
@@ -1073,7 +1134,7 @@ void setup() {
   if (!hasAdminPassword())
     Serial.println("[setup] no admin password: blocking works, changes are locked. Hold BOOT 5 s to set one.");
 
-  dnsServer.begin(DNS_PORT); upstreamCli.begin(0);
+  listenDns(); upstreamCli.begin(0);
 #if defined(ESP8266)
   web.collectHeaders(CSRF_HEADER);       // ESP8266's collectHeaders is variadic
 #else

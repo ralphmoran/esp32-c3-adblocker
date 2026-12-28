@@ -426,7 +426,8 @@ static size_t parseQuery(const uint8_t* pkt, int len, char* out, uint16_t* qtype
 static int buildBlocked(int qend, uint16_t qtype) {
   buf[2] = 0x81; buf[3] = 0x80; buf[6] = 0; buf[7] = (qtype == 1) ? 1 : 0; buf[8] = 0; buf[9] = 0; buf[10] = 0; buf[11] = 0;
   if (qtype != 1) return qend;
-  const uint8_t ans[] = {0xC0,0x0C, 0,1, 0,1, 0,0,1,0x2C, 0,4, 0,0,0,0};
+  // TTL 60 s: an unblock or unban takes effect within a minute.
+  const uint8_t ans[] = {0xC0,0x0C, 0,1, 0,1, 0,0,0,60, 0,4, 0,0,0,0};
   memcpy(buf + qend, ans, sizeof(ans)); return qend + sizeof(ans);
 }
 // Forwarding never waits: the query is remembered and its reply relayed when it arrives.

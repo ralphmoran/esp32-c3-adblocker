@@ -1,0 +1,83 @@
+// Pure domain/name handling: no Arduino calls, so it is unit-tested on the host.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+static const size_t DOMAIN_MAX = 100;
+static const size_t NAME_MAX_LEN = 24;
+
+// Trims, lowercases, drops "www." and a trailing dot. Accepts only [a-z0-9._-] with
+// a dot, so a stored name can never break the list files or the stats JSON.
+inline bool normalizeDomain(const char* in, char* out) {   // out: DOMAIN_MAX + 1
+  while (*in == ' ') in++;
+  size_t n = strlen(in);
+  while (n && (in[n - 1] == ' ' || in[n - 1] == '.')) n--;
+  if (n > 4 && (in[0] | 32) == 'w' && (in[1] | 32) == 'w' && (in[2] | 32) == 'w' && in[3] == '.') { in += 4; n -= 4; }
+  if (!n || n > DOMAIN_MAX) return false;
+  bool dot = false;
+  for (size_t i = 0; i < n; i++) {
+    char c = in[i];
+    if (c >= 'A' && c <= 'Z') c += 32;
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_')) return false;
+    dot |= c == '.';
+    out[i] = c;
+  }
+  out[n] = 0;
+  return dot;
+}
+
+// Keeps printable ASCII only, trimmed, at most NAME_MAX_LEN characters.
+inline void cleanName(const char* in, char* out) {          // out: NAME_MAX_LEN + 1
+  size_t n = 0;
+  for (; *in && n < NAME_MAX_LEN; in++)
+    if (*in >= 32 && *in < 127 && (n || *in != ' ')) out[n++] = *in;
+  while (n && out[n - 1] == ' ') n--;
+  out[n] = 0;
+}
+
+// "aa:bb:cc:dd:ee:ff" only. Hand-rolled: sscanf would cost kilobytes of flash.
+// All zeros means "unknown MAC" (ESP8266), so it is rejected too.
+inline bool parseMac(const char* s, uint8_t* mac) {
+  if (strlen(s) != 17) return false;
+  uint8_t any = 0;
+  for (int i = 0; i < 17; i++) {
+    const char c = s[i];
+    if (i % 3 == 2) { if (c != ':') return false; continue; }
+    int v;
+    if (c >= '0' && c <= '9') v = c - '0';
+    else if ((c | 32) >= 'a' && (c | 32) <= 'f') v = (c | 32) - 'a' + 10;
+    else return false;
+    mac[i / 3] = (i % 3) ? (uint8_t)(mac[i / 3] | v) : (uint8_t)(v << 4);
+    any |= v;
+  }
+  return any != 0;
+}
+
+// The last blocked domains, in RAM only: no flash wear, nothing kept after a reboot.
+class RecentBlocked {
+public:
+  static const int CAPACITY = 20;
+  struct Entry { char domain[DOMAIN_MAX + 1]; uint32_t ip, when, count; };
+
+  void add(const char* raw, uint32_t ip, uint32_t now) {
+    char d[DOMAIN_MAX + 1];
+    if (!normalizeDomain(raw, d)) return;
+    int slot = -1;
+    for (int i = 0; i < used && slot < 0; i++) if (!strcmp(entries[i].domain, d)) slot = i;
+    if (slot < 0) {
+      if (used < CAPACITY) slot = used++;
+      else { slot = 0; for (int i = 1; i < CAPACITY; i++) if (now - entries[i].when > now - entries[slot].when) slot = i; }
+      memcpy(entries[slot].domain, d, sizeof(d));
+      entries[slot].count = 0;
+    }
+    entries[slot].ip = ip; entries[slot].when = now; entries[slot].count++;
+  }
+  int size() const { return used; }
+  const Entry& at(int i) const { return entries[i]; }
+
+private:
+  Entry entries[CAPACITY] = {};
+  int used = 0;
+};

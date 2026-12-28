@@ -1,7 +1,7 @@
 name: blocklist
 
 # Rebuilds the default blocklist weekly and publishes it at a stable URL:
-#   https://github.com/M-Abozaid/esp32-c3-adblock/releases/download/blocklist/blocklist.bin
+#   https://github.com/<owner>/<repo>/releases/download/blocklist/blocklist.bin
 # Point a device's "Remote auto-update" at that URL and it stays current on its own.
 on:
   schedule:
@@ -20,7 +20,16 @@ jobs:
         with:
           python-version: "3.12"
       - name: Build default blocklist (fails if any source is unreachable)
-        run: python3 tools/build_blocklist.py blocklist.bin 2>&1 | tee build.log
+        # Largest list that fits the 4 MB board: Hagezi Multi, else Pro mini once it outgrows the slot.
+        run: |
+          set -o pipefail
+          H=https://raw.githubusercontent.com
+          BASE=$H/StevenBlack/hosts/master/hosts
+          LIST=$H/hagezi/dns-blocklists/main/wildcard
+          python3 tools/build_blocklist.py blocklist.bin $BASE $LIST/multi-onlydomains.txt
+          if [ "$(stat -c%s blocklist.bin)" -ge 1300000 ]; then
+            python3 tools/build_blocklist.py blocklist.bin $BASE $LIST/pro.mini-onlydomains.txt
+          fi
       - name: Sanity checks
         run: |
           size=$(stat -c%s blocklist.bin)
@@ -33,7 +42,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           entries=$(( $(stat -c%s blocklist.bin) / 5 ))
-          notes="Auto-built $(date -u +%F) — ${entries} entries (StevenBlack base + Hagezi Light).
+          notes="Auto-built $(date -u +%F) — ${entries} entries (StevenBlack base + Hagezi).
 
           Set this as the device's Remote auto-update URL:
           https://github.com/${{ github.repository }}/releases/download/blocklist/blocklist.bin"

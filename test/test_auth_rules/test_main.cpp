@@ -63,8 +63,17 @@ static void test_setup_code_uses_unambiguous_alphabet() {
   TEST_ASSERT_NULL(strpbrk(code, "IO01"));
 }
 
+static void test_only_basic_auth_headers_are_accepted() {
+  TEST_ASSERT_TRUE(isBasicAuth("Basic YWRtaW46eA=="));
+  TEST_ASSERT_FALSE(isBasicAuth("admin"));            // ESP32 core accepts this without a password
+  TEST_ASSERT_FALSE(isBasicAuth("Digest username=\"admin\""));
+  TEST_ASSERT_FALSE(isBasicAuth("Basicadmin"));
+  TEST_ASSERT_FALSE(isBasicAuth(""));
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_only_basic_auth_headers_are_accepted);
   RUN_TEST(test_new_password_rules);
   RUN_TEST(test_same_password);
   RUN_TEST(test_locks_after_five_failures_per_client);

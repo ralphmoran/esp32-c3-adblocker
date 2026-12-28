@@ -201,6 +201,15 @@ passwords lock that client out for 30 seconds. State-changing endpoints:
 - `/ban`, `/addblock`, `/unblock`, `/forgetwifi`
 - `/upload`, `/update` (blocklist and firmware OTA)
 - `/setupdate`, `/fetchnow`
+- `/allow`, `/unallow`, `/name`, `/pause`, `/resume`, `/setdns`
+
+The dashboard also lists recently blocked domains (RAM only), keeps an allow list that
+overrides every blocklist, and lets you name devices.
+
+**Your own weekly list:** in a fork, enable the `blocklist` workflow under Actions, run it
+once, and set `https://github.com/<owner>/<repo>/releases/download/blocklist/blocklist.bin`
+as the Remote auto-update URL. A large list cannot sit beside its replacement in flash, so a
+failed download leaves no blocking until the next successful one.
 
 Network OTA (`ArduinoOTA`, e.g. `pio run -t upload --upload-port c3adblock.local
 --upload-protocol espota`) requires the admin password:

@@ -25,6 +25,12 @@ h2{font-size:14px;color:#8b949e;margin:18px 0 8px}
 <button id=pausebtn onclick=togglePause()>Pause</button></div>
 <div class=cards id=sys></div>
 <h2>CLIENTS</h2><table id=ct><thead><tr><th>Client</th><th>MAC</th><th>Blocked</th><th>Allowed</th><th></th></tr></thead><tbody></tbody></table>
+<h2>RECENTLY BLOCKED</h2>
+<div style="color:#8b949e;font-size:12px;margin-bottom:8px">A site or app broken? Find its domain here and allow it. Cleared on reboot.</div>
+<table id=rb><thead><tr><th>Domain</th><th>Client</th><th>Times</th><th>Ago</th><th></th></tr></thead><tbody></tbody></table>
+<h2>ALLOWED DOMAINS</h2>
+<div style=margin-bottom:8px><input id=adom placeholder="example.com" size=30><button onclick=addAllow()>Allow domain</button></div>
+<table id=al><tbody></tbody></table>
 <h2>CUSTOM BLOCKED DOMAINS</h2>
 <div style=margin-bottom:8px><input id=dom placeholder="ads.example.com" size=30><button onclick=addDom()>Block domain</button></div>
 <table id=cl><tbody></tbody></table>
@@ -63,9 +69,12 @@ sys.innerHTML=[['Total blocked',fmt(s.blocked),'b'],['Total allowed',fmt(s.allow
 ['Clients',s.clients.length,''],['WiFi',s.rssi+' dBm',''],['Temp',s.temp+' °C',''],['Free RAM',Math.round(s.heap/1024)+' KB',''],['Uptime',s.uptime,'']]
 .map(c=>`<div class=card><div class="v ${c[2]}">${c[1]}</div><div class=l>${c[0]}</div></div>`).join('');
 ct.tBodies[0].innerHTML=s.clients.sort((a,b)=>(b.blocked+b.allowed)-(a.blocked+a.allowed)).map(c=>
-`<tr><td>${c.ip}${c.banned?' <span class=tag style=color:#f85149>BANNED</span>':''}</td><td>${c.mac}</td>
+`<tr><td>${c.name?esc(c.name)+'<br><span style=color:#8b949e>'+c.ip+'</span>':c.ip}${c.banned?' <span class=tag style=color:#f85149>BANNED</span>':''}</td><td>${c.mac}</td>
 <td class=b>${fmt(c.blocked)}</td><td class=a>${fmt(c.allowed)}</td>
-<td><button class=ban data-ip="${c.ip}">${c.banned?'Unban':'Ban'}</button></td></tr>`).join('');
+<td><button class=ban data-ip="${c.ip}">${c.banned?'Unban':'Ban'}</button> <button class=nm data-mac="${c.mac}" data-name="${esc(c.name)}">Name</button></td></tr>`).join('');
+let who=Object.fromEntries(s.clients.map(c=>[c.ip,c.name||c.ip]));
+rb.tBodies[0].innerHTML=s.recent.sort((a,b)=>a.ago-b.ago).map(r=>`<tr><td>${esc(r.d)}</td><td>${esc(who[r.ip]||r.ip)}</td><td>${r.n}</td><td>${r.ago}s</td><td><button class=alw data-d="${esc(r.d)}">Allow</button></td></tr>`).join('')||'<tr><td style=color:#8b949e>nothing yet</td></tr>';
+al.tBodies[0].innerHTML=s.allow.map(d=>`<tr><td>${esc(d)}</td><td style=text-align:right><button class=unal data-d="${esc(d)}">remove</button></td></tr>`).join('')||'<tr><td style=color:#8b949e>none yet</td></tr>';
 cl.tBodies[0].innerHTML=s.custom.map(d=>`<tr><td>${esc(d)}</td><td style=text-align:right><button class=rmbtn data-d="${esc(d)}">remove</button></td></tr>`).join('')||'<tr><td style=color:#8b949e>none yet</td></tr>';
 if(document.activeElement!=uurl)uurl.value=s.upurl||'';
 if(document.activeElement!=uiv)uiv.value=s.upiv||24;
@@ -75,6 +84,11 @@ ustat.textContent=s.upstat||'—';}
 function addDom(){let d=dom.value.trim();if(d){fetch('/addblock?d='+encodeURIComponent(d),{headers:CSRF_HDRS}).then(()=>{dom.value='';load()})}}
 ct.addEventListener('click',e=>{if(e.target.classList.contains('ban'))fetch('/ban?ip='+e.target.dataset.ip,{headers:CSRF_HDRS}).then(load)});
 cl.addEventListener('click',e=>{if(e.target.classList.contains('rmbtn'))fetch('/unblock?d='+encodeURIComponent(e.target.dataset.d),{headers:CSRF_HDRS}).then(load)});
+function act(url){fetch(url,{headers:CSRF_HDRS}).then(async r=>{if(!r.ok)alert('✗ '+await r.text());load()})}
+function addAllow(){let d=adom.value.trim();if(d){act('/allow?d='+encodeURIComponent(d));adom.value=''}}
+rb.addEventListener('click',e=>{if(e.target.classList.contains('alw'))act('/allow?d='+encodeURIComponent(e.target.dataset.d))});
+al.addEventListener('click',e=>{if(e.target.classList.contains('unal'))act('/unallow?d='+encodeURIComponent(e.target.dataset.d))});
+ct.addEventListener('click',e=>{if(!e.target.classList.contains('nm'))return;let n=prompt('Device name (empty to remove)',e.target.dataset.name);if(n!==null)act('/name?mac='+encodeURIComponent(e.target.dataset.mac)+'&n='+encodeURIComponent(n))});
 function saveUpd(){fetch('/setupdate?u='+encodeURIComponent(uurl.value.trim())+'&h='+(parseInt(uiv.value)||24),{headers:CSRF_HDRS}).then(load)}
 function fetchNow(){ustat.textContent='fetching...';fetch('/fetchnow',{headers:CSRF_HDRS}).then(r=>r.text()).then(t=>{ustat.textContent=t;load()})}
 function forgetWifi(){fetch('/forgetwifi',{headers:CSRF_HDRS}).then(r=>r.text()).then(t=>alert(t))}

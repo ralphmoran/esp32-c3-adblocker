@@ -26,6 +26,10 @@ inline bool samePassword(const char* given, const char* stored) {
   return diff == 0;
 }
 
+// The only Authorization scheme ever handed to the web library. The ESP32 core treats a
+// bare header such as "admin" as a successful login for that user, without any password.
+inline bool isBasicAuth(const char* header) { return strncmp(header, "Basic ", 6) == 0; }
+
 // `random` holds SETUP_CODE_LEN random bytes; `out` needs SETUP_CODE_LEN + 1.
 // The alphabet has exactly 32 symbols (no I, O, 0, 1), so `& 31` is unbiased.
 inline void makeSetupCode(const uint8_t* random, char* out) {

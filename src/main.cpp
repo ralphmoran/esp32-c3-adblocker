@@ -29,6 +29,7 @@
   #include "lwip/netif.h"
 #endif
 #include "auth.h"              // stored admin password + setup code (nothing compiled in)
+#include "domain_rules.h"      // domain/name validation + recent-blocked ring
 
 // ---- config ----
 #ifndef UPSTREAM_IP
@@ -79,10 +80,20 @@ static uint8_t rangeBuf[MAX_RANGE * HASH_BYTES];
 #ifndef MAX_CUSTOM
 #define MAX_CUSTOM 200
 #endif
-struct Dev { uint32_t ip; uint8_t mac[6]; uint32_t blocked, allowed, lastSeen; bool banned; String label; };
+struct Dev { uint32_t ip; uint8_t mac[6]; uint32_t blocked, allowed, lastSeen; bool banned; };
 Dev clients[MAX_CLIENTS]; int numClients = 0;
 
-String customDom[MAX_CUSTOM]; uint64_t customHash[MAX_CUSTOM]; int numCustom = 0;
+struct DomainSet {           // user-managed domains, persisted one per line
+  const char* path;
+  String dom[MAX_CUSTOM]; uint64_t hash[MAX_CUSTOM] = {}; int n = 0;
+  explicit DomainSet(const char* file) : path(file) {}
+};
+DomainSet custom("/custom.txt");    // always blocked
+DomainSet allowed("/allow.txt");    // never blocked (overrides every list)
+RecentBlocked recent;
+static const int MAX_NAMES = 32;
+struct DeviceName { uint8_t mac[6]; char name[NAME_MAX_LEN + 1]; };
+DeviceName names[MAX_NAMES]; int numNames = 0;
 
 static const int MAX_BAN = 32;
 uint32_t bannedIP[MAX_BAN]; int numBanned = 0;
@@ -171,13 +182,13 @@ static bool inFlash(uint64_t h) {
   return false;
 }
 
-static bool inCustom(uint64_t h) { for (int i = 0; i < numCustom; i++) if (customHash[i] == h) return true; return false; }
+static bool contains(const DomainSet& set, uint64_t h) { for (int i = 0; i < set.n; i++) if (set.hash[i] == h) return true; return false; }
 
 // Only flash results are cached: the flash list only changes via reopenBlocklist(), which
 // rebuilds the index and clears the cache. Custom domains change at runtime, so they're
 // checked uncached (a short linear scan) to avoid serving stale answers.
 static bool isBlockedHash(uint64_t h) {
-  if (inCustom(h)) return true;
+  if (contains(custom, h)) return true;
   uint32_t slot = h & (CACHE_SIZE - 1);
   if (cacheValid[slot]) {
     uint8_t want[HASH_BYTES]; packHash(h, want);
@@ -203,28 +214,72 @@ static bool isBlocked(const char* domain) {
   return false;
 }
 
+// An allowed domain also allows its subdomains, mirroring how blocking matches.
+static bool isAllowed(const char* domain) {
+  if (!allowed.n) return false;                    // the usual case costs one compare
+  for (const char* p = domain; p && *p;) {
+    if (contains(allowed, fnv40(p, strlen(p)))) return true;
+    const char* dot = strchr(p, '.'); p = dot ? dot + 1 : nullptr;
+  }
+  return false;
+}
+
 // ---------- persistence ----------
-static void loadCustom() {
-  numCustom = 0; File f = LittleFS.open("/custom.txt", "r"); if (!f) return;
-  while (f.available() && numCustom < MAX_CUSTOM) {
-    String l = f.readStringUntil('\n'); l.trim(); l.toLowerCase();
-    if (l.length() && l.indexOf('.') > 0) { customDom[numCustom] = l; customHash[numCustom] = fnv40(l.c_str(), l.length()); numCustom++; }
+static void saveSet(const DomainSet& set) {
+  File f = LittleFS.open(set.path, "w"); if (!f) return;
+  for (int i = 0; i < set.n; i++) f.println(set.dom[i]);
+  f.close();
+}
+static int indexIn(const DomainSet& set, const char* d) {
+  for (int i = 0; i < set.n; i++) if (set.dom[i] == d) return i;
+  return -1;
+}
+static bool removeDomain(DomainSet& set, const String& raw) {
+  char d[DOMAIN_MAX + 1];
+  if (!normalizeDomain(raw.c_str(), d)) return false;
+  int i = indexIn(set, d); if (i < 0) return false;
+  for (; i < set.n - 1; i++) { set.dom[i] = set.dom[i + 1]; set.hash[i] = set.hash[i + 1]; }
+  set.n--; saveSet(set); return true;
+}
+static bool insertDomain(DomainSet& set, const String& raw) {   // RAM only
+  char d[DOMAIN_MAX + 1];
+  if (!normalizeDomain(raw.c_str(), d) || set.n >= MAX_CUSTOM) return false;
+  if (indexIn(set, d) >= 0) return true;
+  set.dom[set.n] = d; set.hash[set.n] = fnv40(d, strlen(d)); set.n++; return true;
+}
+static bool addDomain(DomainSet& set, const String& raw) {
+  if (!insertDomain(set, raw)) return false;
+  saveSet(set); return true;
+}
+static void loadSet(DomainSet& set) {
+  set.n = 0; File f = LittleFS.open(set.path, "r"); if (!f) return;
+  while (f.available() && set.n < MAX_CUSTOM) { String l = f.readStringUntil('\n'); l.trim(); insertDomain(set, l); }
+  f.close();
+}
+
+// ---------- device names (by MAC, so they survive IP changes) ----------
+static int nameIndex(const uint8_t* mac) {
+  for (int i = 0; i < numNames; i++) if (!memcmp(names[i].mac, mac, 6)) return i;
+  return -1;
+}
+static void saveNames() {
+  File f = LittleFS.open("/names.bin", "w"); if (!f) return;
+  f.write((const uint8_t*)names, numNames * sizeof(DeviceName));
+  f.close();
+}
+static void loadNames() {
+  numNames = 0; File f = LittleFS.open("/names.bin", "r"); if (!f) return;
+  while (numNames < MAX_NAMES && f.read((uint8_t*)&names[numNames], sizeof(DeviceName)) == sizeof(DeviceName)) {
+    names[numNames].name[NAME_MAX_LEN] = 0; numNames++;
   }
   f.close();
 }
-static void saveCustom() { File f = LittleFS.open("/custom.txt", "w"); if (!f) return; for (int i = 0; i < numCustom; i++) f.println(customDom[i]); f.close(); }
-static bool addCustom(String d) {
-  d.trim(); d.toLowerCase(); if (d.startsWith("www.")) d = d.substring(4);
-  if (!d.length() || d.indexOf('.') < 0 || numCustom >= MAX_CUSTOM) return false;
-  for (int i = 0; i < numCustom; i++) if (customDom[i] == d) return false;
-  customDom[numCustom] = d; customHash[numCustom] = fnv40(d.c_str(), d.length()); numCustom++; saveCustom(); return true;
-}
-static void removeCustom(String d) {
-  d.toLowerCase();
-  for (int i = 0; i < numCustom; i++) if (customDom[i] == d) {
-    for (int j = i; j < numCustom - 1; j++) { customDom[j] = customDom[j+1]; customHash[j] = customHash[j+1]; }
-    numCustom--; saveCustom(); return;
-  }
+static bool setName(const uint8_t* mac, const String& raw) {   // empty name removes
+  char name[NAME_MAX_LEN + 1]; cleanName(raw.c_str(), name);
+  int i = nameIndex(mac);
+  if (!*name) { if (i >= 0) { names[i] = names[--numNames]; saveNames(); } return true; }
+  if (i < 0) { if (numNames >= MAX_NAMES) return false; i = numNames++; memcpy(names[i].mac, mac, 6); }
+  memcpy(names[i].name, name, sizeof(name)); saveNames(); return true;
 }
 static bool isBannedIP(uint32_t ip) { for (int i = 0; i < numBanned; i++) if (bannedIP[i] == ip) return true; return false; }
 static void loadBanned() {
@@ -256,7 +311,7 @@ static Dev* getClient(uint32_t ip) {
   for (int i = 0; i < numClients; i++) if (clients[i].ip == ip) { clients[i].lastSeen = millis(); return &clients[i]; }
   if (numClients < MAX_CLIENTS) {
     Dev* c = &clients[numClients++];
-    c->ip = ip; c->blocked = c->allowed = 0; c->lastSeen = millis(); c->banned = isBannedIP(ip); c->label = "";
+    c->ip = ip; c->blocked = c->allowed = 0; c->lastSeen = millis(); c->banned = isBannedIP(ip);
     getMac(ip, c->mac); return c;
   }
   return nullptr;
@@ -367,7 +422,9 @@ static bool handleDns() {
     size_t dl = parseQuery(buf, qlen, domain, &qtype, &qend);
     Dev* c = getClient((uint32_t)cip);
     bool ban = c && c->banned;
-    bool blocked = ban || (blockingOn && dl && numHashes && isBlocked(domain));
+    bool listed = !ban && blockingOn && dl && !isAllowed(domain) && (numHashes || custom.n) && isBlocked(domain);
+    if (listed) recent.add(domain, (uint32_t)cip, millis());
+    bool blocked = ban || listed;
     int rlen;
     if (blocked) { rlen = buildBlocked(qend, qtype); totalBlocked++; if (c) c->blocked++; }
     else         { rlen = forwardUpstream(qlen, qend);     totalAllowed++; if (c) c->allowed++; }
@@ -405,14 +462,16 @@ static String htmlEscape(const String& s) {
 // ---------- login ----------
 static const char* ADMIN_USER = "admin";
 static LockoutTable lockouts;
+static const uint32_t OTA_CLIENT = 1;   // lockout key for OTA (never a real client address)
 enum class Login { Ok, NoPassword, Locked, Denied };
 
 static Login checkLogin() {
   if (!hasAdminPassword()) return Login::NoPassword;      // nothing stored = nothing allowed
   const uint32_t ip = (uint32_t)web.client().remoteIP();
   if (lockouts.isLocked(ip, millis())) return Login::Locked;
-  if (web.authenticate(ADMIN_USER, adminPassword())) { lockouts.recordSuccess(ip); return Login::Ok; }
-  if (web.hasHeader("Authorization")) lockouts.recordFailure(ip, millis());   // a browser's first try has none
+  if (!web.hasHeader("Authorization")) return Login::Denied;   // a browser's first try: not a failure
+  if (isBasicAuth(web.header("Authorization").c_str()) && web.authenticate(ADMIN_USER, adminPassword())) { lockouts.recordSuccess(ip); return Login::Ok; }
+  lockouts.recordFailure(ip, millis());
   return Login::Denied;
 }
 static void refuseLogin(Login why) {
@@ -426,6 +485,9 @@ static bool requireLogin() {
   return result == Login::Ok;
 }
 
+static void appendSet(String& j, const DomainSet& set) {
+  for (int i = 0; i < set.n; i++) { j += (i ? "," : ""); j += "\"" + jesc(set.dom[i]) + "\""; }
+}
 static void handleStats() {
   if (!requireLogin()) return;
   uint32_t up = millis() / 1000;
@@ -439,9 +501,16 @@ static void handleStats() {
              ",\"resumeIn\":" + (uint32_t)(!blockingOn && resumeAt ? (resumeAt - millis()) / 1000 : 0) +
              ",\"clients\":[";
   for (int i = 0; i < numClients; i++) { Dev& c = clients[i]; IPAddress ip(c.ip);
-    j += (i ? "," : ""); j += "{\"ip\":\"" + ip.toString() + "\",\"mac\":\"" + macStr(c.mac) + "\",\"blocked\":" + c.blocked + ",\"allowed\":" + c.allowed + ",\"banned\":" + (c.banned?"true":"false") + "}"; }
+    j += (i ? "," : ""); j += "{\"ip\":\"" + ip.toString() + "\",\"name\":\"" + (nameIndex(c.mac) >= 0 ? jesc(names[nameIndex(c.mac)].name) : String()) + "\",\"mac\":\"" + macStr(c.mac) + "\",\"blocked\":" + c.blocked + ",\"allowed\":" + c.allowed + ",\"banned\":" + (c.banned?"true":"false") + "}"; }
   j += "],\"custom\":[";
-  for (int i = 0; i < numCustom; i++) { j += (i ? "," : ""); j += "\"" + jesc(customDom[i]) + "\""; }
+  appendSet(j, custom);
+  j += "],\"allow\":[";
+  appendSet(j, allowed);
+  j += "],\"recent\":[";
+  for (int i = 0; i < recent.size(); i++) {
+    const RecentBlocked::Entry& e = recent.at(i);
+    j += (i ? "," : ""); j += String("{\"d\":\"") + e.domain + "\",\"ip\":\"" + IPAddress(e.ip).toString() + "\",\"n\":" + e.count + ",\"ago\":" + (millis() - e.when) / 1000 + "}";
+  }
   j += "]}";
   web.send(200, "application/json", j);
 }
@@ -464,6 +533,7 @@ static bool requireAuth() {                 // state changes: CSRF header + logi
   if (web.header(CSRF_HEADER) != CSRF_VALUE) { web.send(403, "text/plain", "missing CSRF header"); return false; }
   return requireLogin();
 }
+static void replyDone(bool ok) { web.send(ok ? 200 : 400, "text/plain", ok ? "ok" : "rejected: invalid value or list full"); }
 static void handleBan() {
   if (!requireAuth()) return;
   IPAddress ip; if (ip.fromString(web.arg("ip"))) { Dev* c = getClient((uint32_t)ip); if (c) { c->banned = !c->banned; saveBanned(); } }
@@ -865,8 +935,8 @@ void setup() {
     Serial.printf("blocklist: %u domains\n", numHashes);
     buildFlashIndex();
   }
-  loadCustom(); loadBanned(); loadUpdateCfg(); upstreamLoad();
-  Serial.printf("custom: %d, banned: %d\n", numCustom, numBanned);
+  loadSet(custom); loadSet(allowed); loadNames(); loadBanned(); loadUpdateCfg(); upstreamLoad();
+  Serial.printf("custom: %d, allowed: %d, banned: %d\n", custom.n, allowed.n, numBanned);
   Serial.printf("[mem] free heap %u bytes\n", (unsigned)ESP.getFreeHeap());
 
   pinMode(RESET_PIN, INPUT_PULLUP);
@@ -890,8 +960,12 @@ void setup() {
   web.on("/", []() { if (requireLogin()) web.send_P(200, "text/html", PAGE); });
   web.on("/stats.json", handleStats);
   web.on("/ban", handleBan);
-  web.on("/addblock", []() { if (!requireAuth()) return; addCustom(web.arg("d")); web.send(200, "text/plain", "ok"); });
-  web.on("/unblock", []() { if (!requireAuth()) return; removeCustom(web.arg("d")); web.send(200, "text/plain", "ok"); });
+  // The newest choice wins: blocking a domain drops its allow entry, and vice versa.
+  web.on("/addblock", []() { if (!requireAuth()) return; removeDomain(allowed, web.arg("d")); replyDone(addDomain(custom, web.arg("d"))); });
+  web.on("/unblock",  []() { if (!requireAuth()) return; replyDone(removeDomain(custom, web.arg("d"))); });
+  web.on("/allow",    []() { if (!requireAuth()) return; removeDomain(custom, web.arg("d")); replyDone(addDomain(allowed, web.arg("d"))); });
+  web.on("/unallow",  []() { if (!requireAuth()) return; replyDone(removeDomain(allowed, web.arg("d"))); });
+  web.on("/name",     []() { if (!requireAuth()) return; uint8_t mac[6]; replyDone(parseMac(web.arg("mac").c_str(), mac) && setName(mac, web.arg("n"))); });
   web.on("/pause", []() {                    // /pause?s=300  (0 or absent = indefinite)
     if (!requireAuth()) return;
     long s = web.hasArg("s") ? web.arg("s").toInt() : 0;
@@ -933,6 +1007,7 @@ void setup() {
   if (hasAdminPassword()) {              // no password = no network flashing
     ArduinoOTA.setHostname("c3adblock");   // pio run -t upload --upload-port c3adblock.local
     ArduinoOTA.setPassword(adminPassword());
+    ArduinoOTA.onError([](ota_error_t e) { if (e == OTA_AUTH_ERROR) lockouts.recordFailure(OTA_CLIENT, millis()); });
     ArduinoOTA.begin();
   }
   Serial.printf("DNS :53 + dashboard :80%s up\n", hasAdminPassword() ? " + OTA" : "");
@@ -940,7 +1015,7 @@ void setup() {
 
 void loop() {
   pollResetButton();
-  if (hasAdminPassword()) ArduinoOTA.handle();
+  if (hasAdminPassword() && !lockouts.isLocked(OTA_CLIENT, millis())) ArduinoOTA.handle();
   web.handleClient();
   bool busy = handleDns();
   if (!blockingOn && resumeAt && (int32_t)(millis() - resumeAt) >= 0) { blockingOn = true; resumeAt = 0; }

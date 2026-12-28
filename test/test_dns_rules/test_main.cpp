@@ -57,13 +57,25 @@ static void test_oversized_reply_is_cut_to_the_question() {
   TEST_ASSERT_EQUAL_UINT8(0, r[7]); TEST_ASSERT_EQUAL_UINT8(0, r[11]);
 }
 
-static void test_ban_list_toggles_and_reports_full() {
-  IpList<2> l;
-  TEST_ASSERT_TRUE(l.toggle(1)); TEST_ASSERT_TRUE(l.toggle(2));
-  TEST_ASSERT_FALSE(l.toggle(3));
-  TEST_ASSERT_TRUE(l.has(2)); TEST_ASSERT_FALSE(l.has(3));
-  TEST_ASSERT_TRUE(l.toggle(1));                              // unban works when full
-  TEST_ASSERT_FALSE(l.has(1)); TEST_ASSERT_EQUAL_INT(1, l.size());
+static const uint8_t PHONE[6] = {2,0,0,0,0,1}, LAPTOP[6] = {2,0,0,0,0,2}, NONE[6] = {0};
+
+static void test_ban_follows_the_device_not_the_address() {
+  BanList<4> l;
+  TEST_ASSERT_TRUE(l.toggle(PHONE, 10));
+  TEST_ASSERT_TRUE(l.has(PHONE, 99));         // new address, still banned
+  TEST_ASSERT_FALSE(l.has(LAPTOP, 10));       // another device inherits the address
+  TEST_ASSERT_TRUE(l.has(NONE, 10));          // MAC not learned yet: address decides
+  TEST_ASSERT_TRUE(l.toggle(PHONE, 99));      // unban from the new address
+  TEST_ASSERT_EQUAL_INT(0, l.size());
+}
+
+static void test_ban_without_mac_and_full_list() {
+  BanList<2> l;
+  TEST_ASSERT_TRUE(l.toggle(NONE, 1)); TEST_ASSERT_TRUE(l.toggle(PHONE, 2));
+  TEST_ASSERT_TRUE(l.has(LAPTOP, 1));         // an old address-only ban still applies
+  TEST_ASSERT_FALSE(l.toggle(LAPTOP, 3));
+  TEST_ASSERT_TRUE(l.toggle(PHONE, 2));       // unban works when full
+  TEST_ASSERT_EQUAL_INT(1, l.size());
 }
 
 int main(int, char**) {
@@ -73,6 +85,7 @@ int main(int, char**) {
   RUN_TEST(test_full_table_drops_the_oldest);
   RUN_TEST(test_only_plain_queries_are_accepted);
   RUN_TEST(test_oversized_reply_is_cut_to_the_question);
-  RUN_TEST(test_ban_list_toggles_and_reports_full);
+  RUN_TEST(test_ban_follows_the_device_not_the_address);
+  RUN_TEST(test_ban_without_mac_and_full_list);
   return UNITY_END();
 }

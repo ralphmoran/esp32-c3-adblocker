@@ -19,27 +19,36 @@ inline int truncateReply(uint8_t* reply, int questionLen) {
   return 12 + questionLen;
 }
 
-// A small set of IPv4 addresses (the banned devices), kept even for devices not seen yet.
+// The banned devices, kept even while they are away. A ban follows the hardware address;
+// the IP is only used when a MAC is unknown (not learned yet, or the ESP8266).
+struct Ban { uint8_t mac[6]; uint32_t ip; };
+inline bool macKnown(const uint8_t* m) { return (m[0] | m[1] | m[2] | m[3] | m[4] | m[5]) != 0; }
+
 template <int N>
-class IpList {
+class BanList {
 public:
-  bool has(uint32_t ip) const { return find(ip) >= 0; }
-  bool toggle(uint32_t ip) {                  // false: full, nothing changed
-    const int i = find(ip);
-    if (i >= 0) items[i] = items[--used];
-    else if (used < N) items[used++] = ip;
-    else return false;
+  bool has(const uint8_t* mac, uint32_t ip) const { return find(mac, ip) >= 0; }
+  bool toggle(const uint8_t* mac, uint32_t ip) {   // false: full, nothing changed
+    int i = find(mac, ip);
+    if (i < 0) return add(mac, ip);
+    for (; i >= 0; i = find(mac, ip)) items[i] = items[--used];
+    return true;
+  }
+  bool add(const uint8_t* mac, uint32_t ip) {
+    if (used >= N) return false;
+    memcpy(items[used].mac, mac, 6); items[used++].ip = ip;
     return true;
   }
   int size() const { return used; }
-  uint32_t at(int i) const { return items[i]; }
+  const Ban& at(int i) const { return items[i]; }
 
 private:
-  int find(uint32_t ip) const {
-    for (int i = 0; i < used; i++) if (items[i] == ip) return i;
+  int find(const uint8_t* mac, uint32_t ip) const {
+    for (int i = 0; i < used; i++)
+      if (macKnown(mac) && macKnown(items[i].mac) ? !memcmp(items[i].mac, mac, 6) : items[i].ip == ip) return i;
     return -1;
   }
-  uint32_t items[N] = {};
+  Ban items[N] = {};
   int used = 0;
 };
 

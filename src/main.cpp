@@ -105,7 +105,7 @@ static const int MAX_NAMES = 32;
 struct DeviceName { uint8_t mac[6]; char name[NAME_MAX_LEN + 1]; };
 DeviceName names[MAX_NAMES]; int numNames = 0;
 
-IpList<32> banned;                    // devices refused all lookups, saved to /banned.txt
+BanList<32> banned;                   // devices refused all lookups, saved to /banned.txt
 
 // remote blocklist auto-update
 String updateUrl = "";              // URL of a prebuilt blocklist.bin (e.g. GitHub release asset)
@@ -316,17 +316,27 @@ static bool setName(const uint8_t* mac, const String& raw) {   // empty name rem
   if (i < 0) { if (numNames >= MAX_NAMES) return false; i = numNames++; memcpy(names[i].mac, mac, 6); }
   memcpy(names[i].name, name, sizeof(name)); saveNames(); return true;
 }
+// One ban per line: "IP" or "IP aa:bb:cc:dd:ee:ff".
+static String macStr(const uint8_t* m) { char s[18]; snprintf(s, sizeof(s), "%02x:%02x:%02x:%02x:%02x:%02x", m[0],m[1],m[2],m[3],m[4],m[5]); return String(s); }
 static void loadBanned() {
   File f = LittleFS.open("/banned.txt", "r"); if (!f) return;
   while (f.available()) {
     String l = f.readStringUntil('\n'); l.trim(); IPAddress ip;
-    if (l.length() && ip.fromString(l) && !banned.has((uint32_t)ip)) banned.toggle((uint32_t)ip);
+    const int sp = l.indexOf(' ');
+    uint8_t mac[6] = {};
+    if (sp > 0 && !parseMac(l.c_str() + sp + 1, mac)) memset(mac, 0, 6);
+    if (l.length() && ip.fromString(sp > 0 ? l.substring(0, sp) : l)) banned.add(mac, (uint32_t)ip);
   }
   f.close();
 }
 static void saveBanned() {                     // web side only, the single writer: no lock to read
   File f = LittleFS.open("/banned.txt", "w"); if (!f) return;
-  for (int i = 0; i < banned.size(); i++) f.println(IPAddress(banned.at(i)).toString());
+  for (int i = 0; i < banned.size(); i++) {
+    const Ban& b = banned.at(i);
+    f.print(IPAddress(b.ip).toString());
+    if (macKnown(b.mac)) { f.print(' '); f.print(macStr(b.mac)); }
+    f.println();
+  }
   f.close();
 }
 
@@ -342,14 +352,14 @@ static void getMac(uint32_t ip, uint8_t* mac) {
   (void)ip;   // the ESP8266 exposes no ARP table; clients are identified by IP
 #endif
 }
-static bool macUnknown(const uint8_t* m) { return !(m[0] | m[1] | m[2] | m[3] | m[4] | m[5]); }
 static Dev* getClient(uint32_t ip) {          // never fails: a full table forgets the quietest
   const uint32_t now = millis();
   int slot = 0;
   for (int i = 0; i < numClients; i++) {
     if (clients[i].ip == ip) {
       clients[i].lastSeen = now;
-      if (macUnknown(clients[i].mac)) getMac(ip, clients[i].mac);   // ARP may not have it at first sight
+      uint8_t mac[6]; getMac(ip, mac);       // it may arrive late, or the address change hands
+      if (macKnown(mac)) memcpy(clients[i].mac, mac, 6);
       return &clients[i];
     }
     if (now - clients[i].lastSeen > now - clients[slot].lastSeen) slot = i;
@@ -534,7 +544,7 @@ static void answerQuery(const Packet& p, int qlen) {
   {
     StateGuard g;
     Dev* c = getClient((uint32_t)cip);
-    bool ban = banned.has((uint32_t)cip);
+    bool ban = banned.has(c->mac, (uint32_t)cip);
     bool listed = !ban && blockingOn && dl && !isAllowed(domain) && (numHashes || custom.n) && isBlocked(domain);
     blocked = ban || listed;
     if (dl) queries.add(domain, (uint32_t)cip, blocked, millis());
@@ -567,7 +577,6 @@ static void dnsTask(void*) {
 #endif
 
 // ---------- web ----------
-static String macStr(const uint8_t* m) { char s[18]; snprintf(s, sizeof(s), "%02x:%02x:%02x:%02x:%02x:%02x", m[0],m[1],m[2],m[3],m[4],m[5]); return String(s); }
 static String jesc(const String& s) { String o; for (char ch : s) { if (ch == '"' || ch == '\\') o += '\\'; o += ch; } return o; }
 // HTML text/attribute escaping for the setup portal. jesc() covers JSON (stats
 // endpoint); the portal builds HTML, and its inputs — a scanned SSID, the
@@ -669,7 +678,7 @@ static bool clientItem(int i, String& s) {
   const int n = nameIndex(c.mac);
   s = "{\"ip\":\"" + IPAddress(c.ip).toString() + "\",\"name\":\"" + (n >= 0 ? jesc(names[n].name) : String()) +
       "\",\"mac\":\"" + macStr(c.mac) + "\",\"blocked\":" + c.blocked + ",\"allowed\":" + c.allowed +
-      ",\"banned\":" + (banned.has(c.ip) ? "true" : "false") + "}";
+      ",\"banned\":" + (banned.has(c.mac, c.ip) ? "true" : "false") + "}";
   return true;
 }
 static void handleStats() {
@@ -724,7 +733,7 @@ static void handleBan() {
   if (!requireAuth()) return;
   IPAddress ip;
   bool ok = ip.fromString(web.arg("ip"));
-  if (ok) { StateGuard g; ok = banned.toggle((uint32_t)ip); }
+  if (ok) { StateGuard g; ok = banned.toggle(getClient((uint32_t)ip)->mac, (uint32_t)ip); }
   if (ok) saveBanned();
   replyDone(ok);
 }

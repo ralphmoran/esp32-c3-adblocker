@@ -8,10 +8,11 @@
 static const size_t DOMAIN_MAX = 100;
 static const size_t NAME_MAX_LEN = 24;
 
-// Trims, lowercases, drops "www." and a trailing dot. Accepts only [a-z0-9._-] with
+// Trims, lowercases, drops "*.", "www." and a trailing dot (every entry covers subdomains). Accepts only [a-z0-9._-] with
 // a dot, so a stored name can never break the list files or the stats JSON.
 inline bool normalizeDomain(const char* in, char* out) {   // out: DOMAIN_MAX + 1
   while (*in == ' ') in++;
+  if (in[0] == '*' && in[1] == '.') in += 2;
   size_t n = strlen(in);
   while (n && (in[n - 1] == ' ' || in[n - 1] == '.')) n--;
   if (n > 4 && (in[0] | 32) == 'w' && (in[1] | 32) == 'w' && (in[2] | 32) == 'w' && in[3] == '.') { in += 4; n -= 4; }

@@ -9,6 +9,10 @@ static void test_normalize_domain() {
   char out[DOMAIN_MAX + 1];
   TEST_ASSERT_TRUE(normalizeDomain("  WWW.Example.COM. ", out));
   TEST_ASSERT_EQUAL_STRING("example.com", out);
+  TEST_ASSERT_TRUE(normalizeDomain("*.example.com", out));
+  TEST_ASSERT_EQUAL_STRING("example.com", out);
+  TEST_ASSERT_FALSE(normalizeDomain("ads*.example.com", out));
+  TEST_ASSERT_FALSE(normalizeDomain("*.com", out));
   TEST_ASSERT_FALSE(normalizeDomain("nodot", out));
   TEST_ASSERT_FALSE(normalizeDomain("bad domain.com", out));
   TEST_ASSERT_FALSE(normalizeDomain("<b>.com", out));

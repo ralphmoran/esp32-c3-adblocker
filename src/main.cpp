@@ -688,6 +688,7 @@ static bool upAuthOk = false;
 static File upFile;
 static void handleUploadDone() {
   if (!upAuthOk) { refuseLogin(upLogin); return; }
+  if (!requireAuth()) { upAuthOk = false; return; }      // the flag may be left from a broken request
   upAuthOk = false;                                    // one authorisation per upload
   upLogin = Login::Denied;
   web.send(upOk ? 200 : 500, "text/plain", upOk ? String("ok") : "rejected: " + upWhy);
@@ -785,6 +786,7 @@ static Login fwLogin = Login::Denied;
 static bool fwAuthOk = false;
 static void handleFwUpdateDone() {
   if (!fwAuthOk) { refuseLogin(fwLogin); return; }
+  if (!requireAuth()) { fwAuthOk = false; return; }      // the flag may be left from a broken request
   fwAuthOk = false;                                    // a later file-less POST must not reboot us
   fwLogin = Login::Denied;
   bool ok = !Update.hasError();

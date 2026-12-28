@@ -41,10 +41,22 @@ static const char *_http_method_str[] = {
 static const char Content_Type[] PROGMEM = "Content-Type";
 static const char filename[] PROGMEM = "filename";
 
+// PATCH (c3-adblock): every request line is bounded in size and time, so no client can
+// exhaust memory or hold the parser by going silent or trickling bytes.
+static const size_t MAX_LINE = 2048;
+static const size_t MAX_BOUNDARY = 70;          // RFC 2046
+static const int MAX_PLAIN_BODY = 4096;         // anything bigger must be a multipart upload
+static const uint32_t MAX_PARSE_MS = 10000;     // headers and form fields; file data is separate
+static const uint32_t MAX_UPLOAD_MS = 120000;   // whole request, however many file parts
+static const int MAX_ARGS = 32;                 // each one is two Strings on the heap
+static uint32_t parseStarted, requestStarted;
 static char *readBytesWithTimeout(NetworkClient &client, size_t maxLength, size_t &dataLength, int timeout_ms) {
   char *buf = nullptr;
   dataLength = 0;
   while (dataLength < maxLength) {
+    if (millis() - parseStarted >= MAX_PARSE_MS) {   // PATCH (c3-adblock): trickled bodies
+      break;
+    }
     int tries = timeout_ms;
     size_t newLength;
     while (!(newLength = client.available()) && tries--) {
@@ -53,6 +65,7 @@ static char *readBytesWithTimeout(NetworkClient &client, size_t maxLength, size_
     if (!newLength) {
       break;
     }
+    newLength = std::min(newLength, maxLength - dataLength);   // PATCH (c3-adblock)
     if (!buf) {
       buf = (char *)malloc(newLength + 1);
       if (!buf) {
@@ -73,13 +86,6 @@ static char *readBytesWithTimeout(NetworkClient &client, size_t maxLength, size_
   return buf;
 }
 
-// PATCH (c3-adblock): every request line is bounded in size and time, so no client can
-// exhaust memory or hold the parser by going silent or trickling bytes.
-static const size_t MAX_LINE = 2048;
-static const size_t MAX_BOUNDARY = 70;          // RFC 2046
-static const int MAX_PLAIN_BODY = 4096;         // anything bigger must be a multipart upload
-static const uint32_t MAX_PARSE_MS = 10000;     // headers and form fields; file data is separate
-static uint32_t parseStarted;
 static bool readLine(NetworkClient &client, String &line) {
   line = "";
   uint32_t lastByte = millis();
@@ -105,7 +111,7 @@ bool WebServer::_parseRequest(NetworkClient &client) {
   delete[] _postArgs;
   _postArgs = nullptr;
   _postArgsLen = 0;
-  parseStarted = millis();
+  parseStarted = requestStarted = millis();
   // Read the first line of HTTP request
   String req;
   if (!readLine(client, req)) return false;
@@ -351,6 +357,9 @@ void WebServer::_parseArguments(const String &data) {
     }
     ++i;
     ++_currentArgCount;
+    if (_currentArgCount >= MAX_ARGS) {   // PATCH (c3-adblock): extra arguments are ignored
+      break;
+    }
   }
   log_v("args count: %d", _currentArgCount);
 
@@ -395,6 +404,9 @@ void WebServer::_uploadWriteByte(uint8_t b) {
 }
 
 int WebServer::_uploadReadByte(NetworkClient &client) {
+  if (millis() - requestStarted >= MAX_UPLOAD_MS) {   // PATCH (c3-adblock)
+    return -1;
+  }
   int res = client.read();
 
   if (res < 0) {

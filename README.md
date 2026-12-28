@@ -294,7 +294,7 @@ dig @<c3-ip> github.com        # -> real IP  (forwarded)
 - ✅ Captive-portal WiFi setup (no hardcoded creds)
 - ✅ Weekly blocklist release + validated updates (a bad download never replaces a working list)
 - ✅ Configurable upstream resolver
-- ⬜ One-click browser web-installer (built in `docs/`, needs hosting again)
+- ⬜ One-click browser web-installer (needs a build made from the current code)
 - ⬜ DNS answer cache + non-blocking forwarding (#40, #47)
 - ⬜ Smaller on-flash format (#3/#21): 3-byte suffixes, ~40% more domains per MB
 - ⬜ Act as the DHCP server (hand itself out as DNS) for true plug-and-play

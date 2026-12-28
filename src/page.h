@@ -59,6 +59,14 @@ function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;',
 // plain HTTP Basic Auth (browsers auto-replay cached Basic Auth cross-origin).
 const CSRF_HDRS={'X-Requested-With':'c3-adblock'}
 function togglePause(){fetch(blockstate.dataset.on=='1'?'/pause?s='+pausedur.value:'/resume',{headers:CSRF_HDRS}).then(load);}
+const PER_PAGE=10,pages={};
+// Renders one page of rows; a Prev/Next bar appears only when there is more than one.
+function show(t,rows,empty){let last=Math.max(0,Math.ceil(rows.length/PER_PAGE)-1),p=pages[t.id]=Math.min(pages[t.id]||0,last);
+t.tBodies[0].innerHTML=rows.slice(p*PER_PAGE,(p+1)*PER_PAGE).join('')||`<tr><td style=color:#8b949e>${empty}</td></tr>`;
+let bar=document.getElementById(t.id+'pg');if(!bar){bar=document.createElement('div');bar.id=t.id+'pg';bar.style.margin='-10px 0 18px';t.after(bar);
+bar.onclick=e=>{let d=+e.target.dataset.d;if(d){pages[t.id]+=d;load()}}}
+let html=last?`<button data-d=-1 ${p?'':'disabled'}>Prev</button> <span style=color:#8b949e>${p+1} / ${last+1} (${rows.length})</span> <button data-d=1 ${p<last?'':'disabled'}>Next</button>`:'';
+if(bar.dataset.html!==html){bar.dataset.html=html;bar.innerHTML=html}}
 async function load(){let s=await(await fetch('/stats.json')).json();
 host.textContent='@ '+s.ip;
 let on=s.blocking!==false;blockstate.dataset.on=on?'1':'0';
@@ -68,14 +76,14 @@ pausebtn.textContent=on?'Pause':'Resume';pausedur.style.display=on?'':'none';
 sys.innerHTML=[['Total blocked',fmt(s.blocked),'b'],['Total allowed',fmt(s.allowed),'a'],['Blocklist',fmt(s.domains)+' domains',''],
 ['Clients',s.clients.length,''],['WiFi',s.rssi+' dBm',''],['Temp',s.temp+' °C',''],['Free RAM',Math.round(s.heap/1024)+' KB',''],['Uptime',s.uptime,'']]
 .map(c=>`<div class=card><div class="v ${c[2]}">${c[1]}</div><div class=l>${c[0]}</div></div>`).join('');
-ct.tBodies[0].innerHTML=s.clients.sort((a,b)=>(b.blocked+b.allowed)-(a.blocked+a.allowed)).map(c=>
+show(ct,s.clients.sort((a,b)=>(b.blocked+b.allowed)-(a.blocked+a.allowed)).map(c=>
 `<tr><td>${c.name?esc(c.name)+'<br><span style=color:#8b949e>'+c.ip+'</span>':c.ip}${c.banned?' <span class=tag style=color:#f85149>BANNED</span>':''}</td><td>${c.mac}</td>
 <td class=b>${fmt(c.blocked)}</td><td class=a>${fmt(c.allowed)}</td>
-<td><button class=ban data-ip="${c.ip}">${c.banned?'Unban':'Ban'}</button> <button class=nm data-mac="${c.mac}" data-name="${esc(c.name)}">Name</button></td></tr>`).join('');
+<td><button class=ban data-ip="${c.ip}">${c.banned?'Unban':'Ban'}</button> <button class=nm data-mac="${c.mac}" data-name="${esc(c.name)}">Name</button></td></tr>`),'no clients yet');
 let who=Object.fromEntries(s.clients.map(c=>[c.ip,c.name||c.ip]));
-rb.tBodies[0].innerHTML=s.recent.sort((a,b)=>a.ago-b.ago).map(r=>`<tr><td>${esc(r.d)}</td><td>${esc(who[r.ip]||r.ip)}</td><td>${r.n}</td><td>${r.ago}s</td><td><button class=alw data-d="${esc(r.d)}">Allow</button></td></tr>`).join('')||'<tr><td style=color:#8b949e>nothing yet</td></tr>';
-al.tBodies[0].innerHTML=s.allow.map(d=>`<tr><td>${esc(d)}</td><td style=text-align:right><button class=unal data-d="${esc(d)}">remove</button></td></tr>`).join('')||'<tr><td style=color:#8b949e>none yet</td></tr>';
-cl.tBodies[0].innerHTML=s.custom.map(d=>`<tr><td>${esc(d)}</td><td style=text-align:right><button class=rmbtn data-d="${esc(d)}">remove</button></td></tr>`).join('')||'<tr><td style=color:#8b949e>none yet</td></tr>';
+show(rb,s.recent.sort((a,b)=>a.ago-b.ago).map(r=>`<tr><td>${esc(r.d)}</td><td>${esc(who[r.ip]||r.ip)}</td><td>${r.n}</td><td>${r.ago}s</td><td><button class=alw data-d="${esc(r.d)}">Allow</button></td></tr>`),'nothing blocked yet');
+show(al,s.allow.map(d=>`<tr><td>${esc(d)}</td><td style=text-align:right><button class=unal data-d="${esc(d)}">remove</button></td></tr>`),'none yet');
+show(cl,s.custom.map(d=>`<tr><td>${esc(d)}</td><td style=text-align:right><button class=rmbtn data-d="${esc(d)}">remove</button></td></tr>`),'none yet');
 if(document.activeElement!=uurl)uurl.value=s.upurl||'';
 if(document.activeElement!=uiv)uiv.value=s.upiv||24;
 if(document.activeElement!=dnsip)dnsip.value=s.dns||'';

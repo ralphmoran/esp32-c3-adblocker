@@ -2,55 +2,84 @@
 // Dashboard HTML for the C3 AdBlocker web UI, kept in its own header so the
 // Arduino IDE preprocessor doesn't choke on the inlined markup (issue #6).
 
-const char PAGE[] PROGMEM = R"HTML(<!doctype html><html><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+const char PAGE[] PROGMEM = R"HTML(<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>C3 AdBlock</title><style>
-body{font:14px system-ui,sans-serif;margin:0;background:#0d1117;color:#c9d1d9}
-header{background:#161b22;padding:14px 18px;border-bottom:1px solid #30363d}
-h1{margin:0;font-size:18px}h1 span{color:#3fb950}.wrap{padding:16px;max-width:1000px;margin:auto}
-.cards{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:16px}
-.card{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px 16px;flex:1;min-width:120px}
-.card .v{font-size:22px;font-weight:600}.card .l{color:#8b949e;font-size:12px}
-table{width:100%;border-collapse:collapse;background:#161b22;border-radius:8px;overflow:hidden;margin-bottom:18px}
-th,td{padding:8px 10px;text-align:left;border-bottom:1px solid #21262d;font-size:13px}
-th{background:#21262d;color:#8b949e}tr:hover td{background:#1c2128}
-.b{color:#f85149}.a{color:#3fb950}.tag{background:#30363d;border-radius:4px;padding:1px 6px;font-size:11px}
-button{background:#21262d;color:#c9d1d9;border:1px solid #30363d;border-radius:5px;padding:4px 9px;cursor:pointer}
-button:hover{background:#30363d}.ban{color:#f85149}input{background:#0d1117;border:1px solid #30363d;color:#c9d1d9;border-radius:5px;padding:6px}
-h2{font-size:14px;color:#8b949e;margin:18px 0 8px}
+:root{color-scheme:light dark;--bg:#0d1117;--panel:#161b22;--line:#2d333b;--text:#e6edf3;--mut:#8b949e;--ok:#3fb950;--bad:#f85149;--warn:#f0883e}
+@media(prefers-color-scheme:light){:root{--bg:#f6f8fa;--panel:#fff;--line:#d8dee4;--text:#1f2328;--mut:#59636e;--ok:#1a7f37;--bad:#cf222e;--warn:#bc4c00}}
+*{box-sizing:border-box}
+body{font:14px/1.45 system-ui,sans-serif;margin:0;background:var(--bg);color:var(--text)}
+.wrap{max-width:960px;margin:auto;padding:0 16px}
+header{background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:1}
+h1{margin:0;font-size:17px;padding:14px 0 8px;display:flex;justify-content:space-between;gap:8px}
+h1 small{font-weight:400;font-size:12px;color:var(--mut)}
+nav{display:flex;gap:4px;overflow-x:auto}
+nav a{padding:8px 12px;color:var(--mut);text-decoration:none;border-bottom:2px solid transparent;white-space:nowrap}
+nav a.on{color:var(--text);border-color:var(--ok);font-weight:600}
+main.wrap{padding-top:16px;padding-bottom:32px}
+section{display:none}section.on{display:block}
+.panel,.card,.tw{background:var(--panel);border:1px solid var(--line);border-radius:10px}
+.panel{padding:14px 16px;margin-bottom:14px}
+h2{font-size:15px;margin:22px 0 8px}.panel h2{margin:0 0 4px}
+.mut,.panel p{color:var(--mut);font-size:12px;margin:4px 0 10px}
+#blockbar{display:flex;align-items:center;flex-wrap:wrap;gap:12px;border-left:4px solid var(--ok)}
+#blockbar.paused{border-left-color:var(--warn)}#blockstate{flex:1;font-size:16px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.card{padding:12px 14px}.card .v{font-size:22px;font-weight:650;font-variant-numeric:tabular-nums}.card .l{color:var(--mut);font-size:12px}
+.tw{overflow-x:auto;margin-bottom:14px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line)}
+th{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.04em}tbody tr:last-child td{border-bottom:0}
+.b{color:var(--bad)}.a{color:var(--ok)}.tag{border:1px solid var(--bad);color:var(--bad);border-radius:4px;padding:0 5px;font-size:11px}
+.end{text-align:right;white-space:nowrap}
+button,input,select{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:6px 11px}
+button{cursor:pointer}button:hover{border-color:var(--mut)}button:disabled{opacity:.4;cursor:default}
+button.go{background:var(--ok);border-color:var(--ok);color:var(--bg);font-weight:600}
+button.ban,button.danger{color:var(--bad)}
+:focus-visible{outline:2px solid var(--ok);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}.row input:not([size]){flex:1;min-width:180px}
+.pager{padding:8px 12px;border-top:1px solid var(--line)}.pager:empty{display:none}
+#offline{display:none;border-color:var(--bad);color:var(--bad)}
 </style></head><body>
-<header><h1>🛡️ C3 AdBlock <span id=host></span></h1></header><div class=wrap>
-<div id=blockbar style="display:flex;align-items:center;gap:12px;margin-bottom:14px;padding:12px 14px;background:#161b22;border:1px solid #30363d;border-radius:8px">
-<span id=blockdot style=font-size:20px>🛡️</span><b id=blockstate style=flex:1 data-on=1>Blocking active</b>
-<select id=pausedur style="background:#0d1117;border:1px solid #30363d;color:#c9d1d9;border-radius:5px;padding:5px"><option value=30>30s</option><option value=300 selected>5 min</option><option value=1800>30 min</option><option value=0>until I re-enable</option></select>
+<header><div class=wrap><h1>🛡️ C3 AdBlock <small id=host></small></h1>
+<nav><a href=#overview>Overview</a><a href=#devices>Devices</a><a href=#domains>Domains</a><a href=#settings>Settings</a></nav></div></header>
+<main class=wrap>
+<div class=panel id=offline>Cannot reach the board. Retrying&hellip;</div>
+<section id=t-overview>
+<div class=panel id=blockbar><span id=blockdot style=font-size:20px>🛡️</span><b id=blockstate data-on=1>Blocking active</b>
+<select id=pausedur aria-label="Pause length"><option value=30>30s</option><option value=300 selected>5 min</option><option value=1800>30 min</option><option value=0>until I re-enable</option></select>
 <button id=pausebtn onclick=togglePause()>Pause</button></div>
 <div class=cards id=sys></div>
-<h2>CLIENTS</h2><table id=ct><thead><tr><th>Client</th><th>MAC</th><th>Blocked</th><th>Allowed</th><th></th></tr></thead><tbody></tbody></table>
-<h2>RECENTLY BLOCKED</h2>
-<div style="color:#8b949e;font-size:12px;margin-bottom:8px">A site or app broken? Find its domain here and allow it. Cleared on reboot.</div>
-<table id=rb><thead><tr><th>Domain</th><th>Client</th><th>Times</th><th>Ago</th><th></th></tr></thead><tbody></tbody></table>
-<h2>ALLOWED DOMAINS</h2>
-<div style=margin-bottom:8px><input id=adom placeholder="example.com" size=30><button onclick=addAllow()>Allow domain</button></div>
-<table id=al><tbody></tbody></table>
-<h2>CUSTOM BLOCKED DOMAINS</h2>
-<div style=margin-bottom:8px><input id=dom placeholder="ads.example.com" size=30><button onclick=addDom()>Block domain</button></div>
-<table id=cl><tbody></tbody></table>
-<h2>BLOCKLIST &mdash; UPLOAD</h2>
-<form id=upf style=margin-bottom:6px><input type=file id=blf accept=.bin><button>Upload blocklist</button> <span id=upmsg style=color:#8b949e></span></form>
-<div style="color:#8b949e;font-size:12px;margin-bottom:18px">build <code>blocklist.bin</code> with <code>tools/build_blocklist.py</code>, then upload here &mdash; no USB</div>
-<h2>BLOCKLIST &mdash; REMOTE AUTO-UPDATE</h2>
-<div style=margin-bottom:6px><input id=uurl placeholder="https://host/blocklist.bin" size=40> every <input id=uiv size=2 value=24>h
-<button onclick=saveUpd()>Save</button> <button onclick=fetchNow()>Fetch now</button></div>
-<div style="color:#8b949e;font-size:12px;margin-bottom:18px">device pulls a prebuilt <code>blocklist.bin</code> on a schedule (e.g. a GitHub release asset). last: <span id=ustat>&mdash;</span></div>
-<h2>FIRMWARE &mdash; OTA UPDATE</h2>
-<form id=fwf style=margin-bottom:6px><input type=file id=fwb accept=.bin><button>Flash firmware</button> <span id=fwmsg style=color:#8b949e></span></form>
-<div style="color:#8b949e;font-size:12px;margin-bottom:18px">upload <code>.pio/build/&lt;env&gt;/firmware.bin</code> (<code>c3</code>, <code>esp32dev</code>, ...) &mdash; device verifies it and reboots into it</div>
-<h2>UPSTREAM DNS &mdash; FORWARDER</h2>
-<div style=margin-bottom:6px><input id=dnsip placeholder="9.9.9.9" size=18>
-<button onclick=saveDns()>Save</button> <button onclick="presetDns('1.1.1.1')">Cloudflare</button> <button onclick="presetDns('94.140.14.14')">AdGuard</button> <button onclick="dnsMode('router')">Use router's DNS</button> <button onclick="dnsMode('reset')">Default (Quad9)</button> <span id=dnsmsg style=color:#8b949e></span></div>
-<div style="color:#8b949e;font-size:12px;margin-bottom:18px">where allowed lookups are forwarded. Keep the default if this box is the <i>backup</i> for a Pi-hole/AdGuard your router hands out &mdash; forwarding there fails exactly when the backup is needed.</div>
-<h2>WIFI</h2>
-<div style=margin-bottom:18px><button onclick="if(confirm('Forget saved WiFi and reboot into the setup portal?'))forgetWifi()">Forget WiFi</button></div>
-</div><script>
+<h2>Recently blocked</h2>
+<div class=mut>A site or app broken? Find its domain here and allow it. Cleared on reboot.</div>
+<div class=tw><table id=rb><thead><tr><th>Domain</th><th>Device</th><th>Times</th><th>Ago</th><th></th></tr></thead><tbody></tbody></table></div>
+</section>
+<section id=t-devices>
+<h2>Devices</h2>
+<div class=tw><table id=ct><thead><tr><th>Device</th><th>MAC</th><th>Blocked</th><th>Allowed</th><th></th></tr></thead><tbody></tbody></table></div>
+</section>
+<section id=t-domains>
+<h2>Allowed</h2><div class=mut>Never blocked, subdomains included.</div>
+<div class=row><input id=adom placeholder="example.com" aria-label="Domain to allow"><button class=go onclick=addAllow()>Allow domain</button></div>
+<div class=tw><table id=al><tbody></tbody></table></div>
+<h2>Blocked by you</h2><div class=mut>Added on top of the blocklist.</div>
+<div class=row><input id=dom placeholder="ads.example.com" aria-label="Domain to block"><button class=go onclick=addDom()>Block domain</button></div>
+<div class=tw><table id=cl><tbody></tbody></table></div>
+</section>
+<section id=t-settings>
+<div class=panel><h2>Upload blocklist</h2><p>Build <code>blocklist.bin</code> with <code>tools/build_blocklist.py</code>. No USB needed.</p>
+<form id=upf class=row><input type=file id=blf accept=.bin><button>Upload blocklist</button><span id=upmsg class=mut></span></form></div>
+<div class=panel><h2>Automatic blocklist update</h2><p>Downloads a prebuilt <code>blocklist.bin</code> on a schedule. Last: <span id=ustat>&mdash;</span></p>
+<div class=row><input id=uurl placeholder="https://host/blocklist.bin" aria-label="Update URL">every <input id=uiv size=3 value=24 aria-label=Hours>h
+<button onclick=saveUpd()>Save</button><button onclick=fetchNow()>Fetch now</button></div></div>
+<div class=panel><h2>Upstream DNS</h2><p>Where allowed lookups go. Keep the default if this board is a backup resolver.</p>
+<div class=row><input id=dnsip placeholder="9.9.9.9" size=16 aria-label="Upstream DNS address"><button onclick=saveDns()>Save</button><span id=dnsmsg class=mut></span></div>
+<div class=row><button onclick="presetDns('1.1.1.1')">Cloudflare</button><button onclick="presetDns('94.140.14.14')">AdGuard</button><button onclick="dnsMode('router')">Use router's DNS</button><button onclick="dnsMode('reset')">Default (Quad9)</button></div></div>
+<div class=panel><h2>Firmware update</h2><p>Upload <code>.pio/build/&lt;env&gt;/firmware.bin</code>. The board verifies it and reboots.</p>
+<form id=fwf class=row><input type=file id=fwb accept=.bin><button>Flash firmware</button><span id=fwmsg class=mut></span></form></div>
+<div class=panel><h2>WiFi</h2><p>Forgets this network and reopens the setup page. The admin password stays.</p>
+<button class=danger onclick="if(confirm('Forget saved WiFi and reboot into the setup portal?'))forgetWifi()">Forget WiFi</button></div>
+</section>
+</main><script>
 function fmt(n){return n.toLocaleString()}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 // A plain <img>/<form> CSRF can't set a custom header, only same-origin fetch()
@@ -62,28 +91,28 @@ function togglePause(){fetch(blockstate.dataset.on=='1'?'/pause?s='+pausedur.val
 const PER_PAGE=10,pages={};
 // Renders one page of rows; a Prev/Next bar appears only when there is more than one.
 function show(t,rows,empty){let last=Math.max(0,Math.ceil(rows.length/PER_PAGE)-1),p=pages[t.id]=Math.min(pages[t.id]||0,last);
-t.tBodies[0].innerHTML=rows.slice(p*PER_PAGE,(p+1)*PER_PAGE).join('')||`<tr><td style=color:#8b949e>${empty}</td></tr>`;
-let bar=document.getElementById(t.id+'pg');if(!bar){bar=document.createElement('div');bar.id=t.id+'pg';bar.style.margin='-10px 0 18px';t.after(bar);
+t.tBodies[0].innerHTML=rows.slice(p*PER_PAGE,(p+1)*PER_PAGE).join('')||`<tr><td class=mut>${empty}</td></tr>`;
+let bar=document.getElementById(t.id+'pg');if(!bar){bar=document.createElement('div');bar.id=t.id+'pg';bar.className='pager';t.after(bar);
 bar.onclick=e=>{let d=+e.target.dataset.d;if(d){pages[t.id]+=d;load()}}}
-let html=last?`<button data-d=-1 ${p?'':'disabled'}>Prev</button> <span style=color:#8b949e>${p+1} / ${last+1} (${rows.length})</span> <button data-d=1 ${p<last?'':'disabled'}>Next</button>`:'';
+let html=last?`<button data-d=-1 ${p?'':'disabled'}>Prev</button> <span class=mut>${p+1} / ${last+1} (${rows.length})</span> <button data-d=1 ${p<last?'':'disabled'}>Next</button>`:'';
 if(bar.dataset.html!==html){bar.dataset.html=html;bar.innerHTML=html}}
 async function load(){let s=await(await fetch('/stats.json')).json();
-host.textContent='@ '+s.ip;
+host.textContent=s.ip;
 let on=s.blocking!==false;blockstate.dataset.on=on?'1':'0';
-blockdot.textContent=on?'🛡️':'⏸️';blockbar.style.borderColor=on?'#30363d':'#f0883e';
+blockdot.textContent=on?'🛡️':'⏸️';blockbar.classList.toggle('paused',!on);
 blockstate.textContent=on?'Blocking active':(s.resumeIn>0?'Paused — resumes in '+s.resumeIn+'s':'Paused');
 pausebtn.textContent=on?'Pause':'Resume';pausedur.style.display=on?'':'none';
-sys.innerHTML=[['Total blocked',fmt(s.blocked),'b'],['Total allowed',fmt(s.allowed),'a'],['Blocklist',fmt(s.domains)+' domains',''],
-['Clients',s.clients.length,''],['WiFi',s.rssi+' dBm',''],['Temp',s.temp+' °C',''],['Free RAM',Math.round(s.heap/1024)+' KB',''],['Uptime',s.uptime,'']]
+sys.innerHTML=[['Total blocked',fmt(s.blocked),'b'],['Total allowed',fmt(s.allowed),'a'],['Share blocked',(100*s.blocked/(s.blocked+s.allowed||1)).toFixed(1)+' %',''],['Blocklist domains',fmt(s.domains),''],
+['Devices',s.clients.length,''],['WiFi',s.rssi+' dBm',''],['Temp',s.temp+' °C',''],['Free RAM',Math.round(s.heap/1024)+' KB',''],['Uptime',s.uptime,'']]
 .map(c=>`<div class=card><div class="v ${c[2]}">${c[1]}</div><div class=l>${c[0]}</div></div>`).join('');
 show(ct,s.clients.sort((a,b)=>(b.blocked+b.allowed)-(a.blocked+a.allowed)).map(c=>
-`<tr><td>${c.name?esc(c.name)+'<br><span style=color:#8b949e>'+c.ip+'</span>':c.ip}${c.banned?' <span class=tag style=color:#f85149>BANNED</span>':''}</td><td>${c.mac}</td>
+`<tr><td>${c.name?esc(c.name)+'<br><span class=mut>'+c.ip+'</span>':c.ip}${c.banned?' <span class=tag>BANNED</span>':''}</td><td>${c.mac}</td>
 <td class=b>${fmt(c.blocked)}</td><td class=a>${fmt(c.allowed)}</td>
-<td><button class=ban data-ip="${c.ip}">${c.banned?'Unban':'Ban'}</button> <button class=nm data-mac="${c.mac}" data-name="${esc(c.name)}">Name</button></td></tr>`),'no clients yet');
+<td class=end><button class=ban data-ip="${c.ip}">${c.banned?'Unban':'Ban'}</button> <button class=nm data-mac="${c.mac}" data-name="${esc(c.name)}">Name</button></td></tr>`),'no devices yet');
 let who=Object.fromEntries(s.clients.map(c=>[c.ip,c.name||c.ip]));
-show(rb,s.recent.sort((a,b)=>a.ago-b.ago).map(r=>`<tr><td>${esc(r.d)}</td><td>${esc(who[r.ip]||r.ip)}</td><td>${r.n}</td><td>${r.ago}s</td><td><button class=alw data-d="${esc(r.d)}">Allow</button></td></tr>`),'nothing blocked yet');
-show(al,s.allow.map(d=>`<tr><td>${esc(d)}</td><td style=text-align:right><button class=unal data-d="${esc(d)}">remove</button></td></tr>`),'none yet');
-show(cl,s.custom.map(d=>`<tr><td>${esc(d)}</td><td style=text-align:right><button class=rmbtn data-d="${esc(d)}">remove</button></td></tr>`),'none yet');
+show(rb,s.recent.sort((a,b)=>a.ago-b.ago).map(r=>`<tr><td>${esc(r.d)}</td><td>${esc(who[r.ip]||r.ip)}</td><td>${r.n}</td><td>${r.ago}s</td><td class=end><button class=alw data-d="${esc(r.d)}">Allow</button></td></tr>`),'nothing blocked yet');
+show(al,s.allow.map(d=>`<tr><td>${esc(d)}</td><td class=end><button class=unal data-d="${esc(d)}">remove</button></td></tr>`),'none yet');
+show(cl,s.custom.map(d=>`<tr><td>${esc(d)}</td><td class=end><button class=rmbtn data-d="${esc(d)}">remove</button></td></tr>`),'none yet');
 if(document.activeElement!=uurl)uurl.value=s.upurl||'';
 if(document.activeElement!=uiv)uiv.value=s.upiv||24;
 if(document.activeElement!=dnsip)dnsip.value=s.dns||'';
@@ -113,5 +142,12 @@ let fd=new FormData();fd.append('f',f);
 try{let r=await fetch('/upload',{method:'POST',headers:CSRF_HDRS,body:fd});upmsg.textContent=r.ok?'✓ updated':'✗ '+await r.text();}
 catch(_){upmsg.textContent='✗ upload failed';}
 blf.value='';setTimeout(load,600);};
-load();setInterval(load,3000);
+// One tab per URL hash, so a reload stays where you were.
+function tab(){let want=location.hash.slice(1),links=[...document.querySelectorAll('nav a')];
+if(!links.some(a=>a.hash==='#'+want))want='overview';
+links.forEach(a=>a.classList.toggle('on',a.hash==='#'+want));
+document.querySelectorAll('section').forEach(e=>e.classList.toggle('on',e.id==='t-'+want));}
+addEventListener('hashchange',tab);tab();
+function poll(){load().then(()=>offline.style.display='none',()=>offline.style.display='block')}
+poll();setInterval(poll,3000);
 </script></body></html>)HTML";

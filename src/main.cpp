@@ -813,6 +813,8 @@ static bool connectWiFi() {
 }
 
 #define FIELD "style='width:100%;box-sizing:border-box;padding:11px;margin:6px 0;border-radius:6px;border:1px solid #30363d;background:#161b22;color:#c9d1d9'"
+// Password fields: no auto-capitalise or auto-correct once "Show passwords" reveals them.
+#define SECRET "type=password class=pw autocapitalize=off autocorrect=off spellcheck=false"
 static String portalToken;   // per-boot form token: only a page we served can submit
 
 static void sendPortalPage(int code, const char* error) {
@@ -829,14 +831,16 @@ static void sendPortalPage(int code, const char* error) {
     // a network looked impossible. Typing the name still covers hidden APs.
     "<select name=s " FIELD ">" + portalOpts + "</select>"
     "<input name=s2 maxlength=32 placeholder='or type the WiFi name' " FIELD ">"
-    "<input name=p type=password maxlength=63 placeholder='WiFi password' " FIELD ">";
+    "<input name=p " SECRET " maxlength=63 placeholder='WiFi password' " FIELD ">";
   if (hasAdminPassword())
     html += "<p style='color:#8b949e'>Current admin password, to allow this change</p>"
-            "<input name=a type=password maxlength=63 required placeholder='Admin password' " FIELD ">";
+            "<input name=a " SECRET " maxlength=63 required placeholder='Admin password' " FIELD ">";
   else
     html += "<p style='color:#8b949e'>Create the admin password (user: admin), 8 to 63 characters</p>"
-            "<input name=a type=password minlength=8 maxlength=63 required autocomplete=new-password placeholder='New admin password' " FIELD ">"
-            "<input name=a2 type=password minlength=8 maxlength=63 required autocomplete=new-password placeholder='Repeat it' " FIELD ">";
+            "<input name=a " SECRET " minlength=8 maxlength=63 required autocomplete=new-password placeholder='New admin password' " FIELD ">"
+            "<input name=a2 " SECRET " minlength=8 maxlength=63 required autocomplete=new-password placeholder='Repeat it' " FIELD ">";
+  html += "<label style='display:block;margin:8px 0;color:#8b949e'><input type=checkbox "
+          "onchange=\"for(const i of document.querySelectorAll('.pw'))i.type=this.checked?'text':'password'\"> Show passwords</label>";
   html += "<button style='width:100%;padding:12px;margin-top:8px;border-radius:6px;border:0;background:#3fb950;color:#000;font-weight:600;cursor:pointer'>Save</button></form></body>";
   web.sendHeader("Cache-Control", "no-store");
   web.send(code, "text/html", html);

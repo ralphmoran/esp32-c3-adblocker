@@ -5,7 +5,7 @@ Changes are marked `PATCH (c3-adblock)`. All were reachable before any login che
 | Problem upstream | Change |
 |---|---|
 | Silent client looped the multipart parser forever | Line reads fail on timeout or disconnect |
-| Unbounded lines, form fields and bodies | Size limits |
+| Unbounded lines, form fields and bodies | Size limits, and 4 KB across all form fields |
 | Trickling client held the parser | Deadline for headers and form fields |
 | Attacker-sized stack buffer from the boundary | Boundary limited to 70 characters |
 | Failed form left its fields for the next request | Cleared at the start of each request |

@@ -469,6 +469,7 @@ bool WebServer::_parseForm(NetworkClient &client, const String &boundary, uint32
     }
     _postArgs = new RequestArgument[WEBSERVER_MAX_POST_ARGS];
     _postArgsLen = 0;
+    size_t formBytes = 0;   // PATCH (c3-adblock): names and values kept, across all fields
     while (1) {
       String argName;
       String argValue;
@@ -513,7 +514,7 @@ bool WebServer::_parseForm(NetworkClient &client, const String &boundary, uint32
                 break;
               }
               // PATCH (c3-adblock): bound the memory a form field can take.
-              if (argValue.length() + line.length() > MAX_LINE) {
+              if (formBytes + argName.length() + argValue.length() + line.length() > (size_t)MAX_PLAIN_BODY) {
                 return false;
               }
               if (argValue.length() > (size_t)0) {
@@ -523,6 +524,7 @@ bool WebServer::_parseForm(NetworkClient &client, const String &boundary, uint32
             }
             log_v("PostArg Value: %s", argValue.c_str());
 
+            formBytes += argName.length() + argValue.length();
             RequestArgument &arg = _postArgs[_postArgsLen++];
             arg.key = argName;
             arg.value = argValue;

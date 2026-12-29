@@ -139,6 +139,14 @@ struct StateGuard { std::lock_guard<std::mutex> held{stateMutex}; };
 // core's temperatureRead() so the stats JSON is identical on both boards.
 static float temperatureRead() { return 0.0f; }
 #endif
+// 64-bit, unlike millis(), which wraps after 49 days and would fake a recent reboot.
+static uint32_t uptimeSeconds() {
+#if defined(ESP8266)
+  return micros64() / 1000000ULL;
+#else
+  return esp_timer_get_time() / 1000000LL;
+#endif
+}
 
 // ---------- hashing / matching ----------
 static uint64_t fnv40(const char* s, size_t n) {
@@ -684,14 +692,14 @@ static bool clientItem(int i, String& s) {
 }
 static void handleStats() {
   if (!requireLogin()) return;
-  uint32_t up = millis() / 1000;
+  const uint32_t up = uptimeSeconds();
   char ut[24]; snprintf(ut, sizeof(ut), "%lud %luh %lum", (unsigned long)(up/86400), (unsigned long)((up%86400)/3600), (unsigned long)((up%3600)/60));
   String head;
   {
     StateGuard g;
     head = "{\"ip\":\"" + WiFi.localIP().toString() + "\",\"blocked\":" + totalBlocked + ",\"allowed\":" + totalAllowed +
            ",\"domains\":" + numHashes + ",\"rssi\":" + WiFi.RSSI() + ",\"temp\":" + String(temperatureRead(), 1) +
-           ",\"heap\":" + ESP.getFreeHeap() + ",\"uptime\":\"" + ut + "\"" +
+           ",\"heap\":" + ESP.getFreeHeap() + ",\"uptime\":\"" + ut + "\",\"up\":" + up +
            ",\"dns\":\"" + upstreamDns.toString() + "\",\"dnsSource\":\"" + upstreamSource + "\"" +
            ",\"upurl\":\"" + jesc(updateUrl) + "\",\"upiv\":" + updateIntervalH + ",\"upstat\":\"" + jesc(updateStatus) + "\"" +
            ",\"blocking\":" + (blockingOn ? "true" : "false") +

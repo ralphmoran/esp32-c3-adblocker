@@ -40,6 +40,7 @@ button.ban,button.danger{color:var(--bad)}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}.row input:not([size]){flex:1;min-width:180px}
 .pager{padding:8px 12px;border-top:1px solid var(--line)}.pager:empty{display:none}
 #offline{display:none;border-color:var(--bad);color:var(--bad)}
+button:disabled{opacity:.5;cursor:default}
 </style></head><body>
 <header><div class=wrap><h1>🛡️ C3 AdBlock <small id=host></small></h1>
 <nav><a href=#overview>Overview</a><a href=#devices>Devices</a><a href=#domains>Domains</a><a href=#settings>Settings</a></nav></div></header>
@@ -48,7 +49,7 @@ button.ban,button.danger{color:var(--bad)}
 <section id=t-overview>
 <div class=panel id=blockbar><span id=blockdot style=font-size:20px>🛡️</span><b id=blockstate data-on=1>Blocking active</b>
 <select id=pausedur aria-label="Pause length"><option value=30>30s</option><option value=300 selected>5 min</option><option value=1800>30 min</option><option value=0>until I re-enable</option></select>
-<button id=pausebtn onclick=togglePause()>Pause</button></div>
+<button id=pausebtn onclick=togglePause(this)>Pause</button></div>
 <div class=cards id=sys></div>
 <h2>Recently blocked</h2>
 <div class=mut>A site or app broken? Find its domain here and allow it. Cleared on reboot.</div>
@@ -64,10 +65,10 @@ button.ban,button.danger{color:var(--bad)}
 </section>
 <section id=t-domains>
 <h2>Allowed</h2><div class=mut>Never blocked, subdomains included.</div>
-<div class=row><input id=adom placeholder="example.com" aria-label="Domain to allow"><button class=go onclick=addAllow()>Allow domain</button></div>
+<div class=row><input id=adom placeholder="example.com" aria-label="Domain to allow"><button class=go onclick=addAllow(this)>Allow domain</button></div>
 <div class=tw><table id=al><tbody></tbody></table></div>
 <h2>Blocked by you</h2><div class=mut>Added on top of the blocklist.</div>
-<div class=row><input id=dom placeholder="ads.example.com" aria-label="Domain to block"><button class=go onclick=addDom()>Block domain</button></div>
+<div class=row><input id=dom placeholder="ads.example.com" aria-label="Domain to block"><button class=go onclick=addDom(this)>Block domain</button></div>
 <div class=tw><table id=cl><tbody></tbody></table></div>
 </section>
 <section id=t-settings>
@@ -75,14 +76,14 @@ button.ban,button.danger{color:var(--bad)}
 <form id=upf class=row><input type=file id=blf accept=.bin><button>Upload blocklist</button><span id=upmsg class=mut></span></form></div>
 <div class=panel><h2>Automatic blocklist update</h2><p>Downloads a prebuilt <code>blocklist.bin</code> on a schedule. Last: <span id=ustat>&mdash;</span></p>
 <div class=row><input id=uurl placeholder="https://host/blocklist.bin" aria-label="Update URL">every <input id=uiv size=3 value=24 aria-label=Hours>h
-<button onclick=saveUpd()>Save</button><button onclick=fetchNow()>Fetch now</button></div></div>
+<button onclick=saveUpd(this)>Save</button><button onclick=fetchNow(this)>Fetch now</button></div></div>
 <div class=panel><h2>Upstream DNS</h2><p>Where allowed lookups go. Keep the default if this board is a backup resolver.</p>
-<div class=row><input id=dnsip placeholder="9.9.9.9" size=16 aria-label="Upstream DNS address"><button onclick=saveDns()>Save</button><span id=dnsmsg class=mut></span></div>
-<div class=row><button onclick="presetDns('1.1.1.1')">Cloudflare</button><button onclick="presetDns('94.140.14.14')">AdGuard</button><button onclick="dnsMode('router')">Use router's DNS</button><button onclick="dnsMode('reset')">Default (Quad9)</button></div></div>
+<div class=row><input id=dnsip placeholder="9.9.9.9" size=16 aria-label="Upstream DNS address"><button onclick=saveDns(this)>Save</button><span id=dnsmsg class=mut></span></div>
+<div class=row><button onclick="presetDns('1.1.1.1',this)">Cloudflare</button><button onclick="presetDns('94.140.14.14',this)">AdGuard</button><button onclick="dnsMode('router',this)">Use router's DNS</button><button onclick="dnsMode('reset',this)">Default (Quad9)</button></div></div>
 <div class=panel><h2>Firmware update</h2><p>Upload <code>.pio/build/&lt;env&gt;/firmware.bin</code>. First tap the board's BOOT button once (marked B on XIAO, beside the USB plug; do not hold). Then click Flash firmware within 5 minutes.</p>
 <form id=fwf class=row><input type=file id=fwb accept=.bin><button>Flash firmware</button><span id=fwmsg class=mut></span></form></div>
 <div class=panel><h2>WiFi</h2><p>Forgets this network and reopens the setup page. The admin password stays.</p>
-<button class=danger onclick="if(confirm('Forget saved WiFi and reboot into the setup portal?'))forgetWifi()">Forget WiFi</button></div>
+<button class=danger onclick="if(confirm('Forget saved WiFi and reboot into the setup portal?'))forgetWifi(this)">Forget WiFi</button></div>
 </section>
 </main><script>
 function fmt(n){return n.toLocaleString()}
@@ -95,7 +96,14 @@ function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;',
 // though the server can't otherwise tell a forged request from a real one over
 // plain HTTP Basic Auth (browsers auto-replay cached Basic Auth cross-origin).
 const CSRF_HDRS={'X-Requested-With':'c3-adblock'}
-function togglePause(){fetch(blockstate.dataset.on=='1'?'/pause?s='+pausedur.value:'/resume',{headers:CSRF_HDRS}).then(load);}
+// Runs work with its controls disabled, so nothing can be started twice.
+async function busy(els,work){els.forEach(e=>e.disabled=true);try{await work()}finally{els.forEach(e=>e.disabled=false)}}
+// Every change goes through here. Tables redraw while a request runs, which would
+// re-enable their buttons, so a URL still in flight is also refused.
+const inFlight=new Set();
+async function act(url,b){if(inFlight.has(url))return;inFlight.add(url);
+await busy([b],async()=>{try{let r=await fetch(url,{headers:CSRF_HDRS});if(!r.ok)alert('✗ '+await r.text());await load()}finally{inFlight.delete(url)}})}
+function togglePause(b){act(blockstate.dataset.on=='1'?'/pause?s='+pausedur.value:'/resume',b)}
 const PER_PAGE=10,pages={};
 // Renders one page of rows; a Prev/Next bar appears only when there is more than one.
 function show(t,rows,empty){let last=Math.max(0,Math.ceil(rows.length/PER_PAGE)-1),p=pages[t.id]=Math.min(pages[t.id]||0,last);
@@ -111,7 +119,7 @@ blockdot.textContent=on?'🛡️':'⏸️';blockbar.classList.toggle('paused',!o
 blockstate.textContent=on?'Blocking active':(s.resumeIn>0?'Paused — resumes in '+s.resumeIn+'s':'Paused');
 pausebtn.textContent=on?'Pause':'Resume';pausedur.style.display=on?'':'none';
 sys.innerHTML=[['Total blocked',fmt(s.blocked),'b'],['Total allowed',fmt(s.allowed),'a'],['Share blocked',(100*s.blocked/(s.blocked+s.allowed||1)).toFixed(1)+' %',''],['Blocklist domains',fmt(s.domains),''],
-['Devices',s.clients.length,''],['WiFi',s.rssi+' dBm',''],['Temp',s.temp+' °C',''],['Free RAM',Math.round(s.heap/1024)+' KB',''],['Uptime',s.uptime,'']]
+['Devices',s.clients.length,''],['WiFi',s.rssi+' dBm',''],['Temp',s.temp+' °C',''],['Free RAM',Math.round(s.heap/1024)+' KB',''],['Uptime',s.uptime,''],['Started',new Date(Date.now()-s.up*1000).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),'']]
 .map(c=>`<div class=card><div class="v ${c[2]}">${c[1]}</div><div class=l>${c[0]}</div></div>`).join('');
 show(ct,s.clients.sort((a,b)=>(b.blocked+b.allowed)-(a.blocked+a.allowed)).map(c=>
 `<tr><td>${c.name?esc(c.name)+'<br><span class=mut>'+c.ip+'</span>':c.ip}${c.banned?' <span class=tag>BANNED</span>':''}</td><td>${c.mac}</td>
@@ -134,37 +142,38 @@ devname.textContent=who[ip]&&who[ip]!==ip?who[ip]+' ('+ip+')':ip;
 show(qt,q.filter(e=>e.ip===ip&&(qres.value===''||e.b==qres.value)).sort((a,b)=>a.ago-b.ago).map(e=>
 `<tr><td>${esc(e.d)}</td><td class=${e.b?'b':'a'}>${e.b?'Blocked':'Allowed'}</td><td>${e.n}</td><td>${ago(e.ago)}</td><td class=end><button data-u="${e.b?'/allow':'/addblock'}" data-d="${esc(e.d)}">${e.b?'Allow':'Block'}</button></td></tr>`),'no recent lookups');}
 qres.onchange=()=>{pages.qt=0;load()};
-qt.addEventListener('click',e=>{let u=e.target.dataset.u;if(u)act(u+'?d='+encodeURIComponent(e.target.dataset.d))});
-function addDom(){let d=dom.value.trim();if(d){fetch('/addblock?d='+encodeURIComponent(d),{headers:CSRF_HDRS}).then(()=>{dom.value='';load()})}}
-ct.addEventListener('click',e=>{if(e.target.classList.contains('ban'))fetch('/ban?ip='+e.target.dataset.ip,{headers:CSRF_HDRS}).then(load)});
-cl.addEventListener('click',e=>{if(e.target.classList.contains('rmbtn'))fetch('/unblock?d='+encodeURIComponent(e.target.dataset.d),{headers:CSRF_HDRS}).then(load)});
-function act(url){fetch(url,{headers:CSRF_HDRS}).then(async r=>{if(!r.ok)alert('✗ '+await r.text());load()})}
-function addAllow(){let d=adom.value.trim();if(d){act('/allow?d='+encodeURIComponent(d));adom.value=''}}
-rb.addEventListener('click',e=>{if(e.target.classList.contains('alw'))act('/allow?d='+encodeURIComponent(e.target.dataset.d))});
-al.addEventListener('click',e=>{if(e.target.classList.contains('unal'))act('/unallow?d='+encodeURIComponent(e.target.dataset.d))});
-ct.addEventListener('click',e=>{if(!e.target.classList.contains('nm'))return;let n=prompt('Device name (empty to remove)',e.target.dataset.name);if(n!==null)act('/name?mac='+encodeURIComponent(e.target.dataset.mac)+'&n='+encodeURIComponent(n))});
-function saveUpd(){fetch('/setupdate?u='+encodeURIComponent(uurl.value.trim())+'&h='+(parseInt(uiv.value)||24),{headers:CSRF_HDRS}).then(load)}
-function fetchNow(){ustat.textContent='fetching...';fetch('/fetchnow',{headers:CSRF_HDRS}).then(r=>r.text()).then(t=>{ustat.textContent=t;load()})}
-function forgetWifi(){fetch('/forgetwifi',{headers:CSRF_HDRS}).then(r=>r.text()).then(t=>alert(t))}
-function saveDns(){let v=dnsip.value.trim();if(!v)return;fetch('/setdns?ip='+encodeURIComponent(v),{headers:CSRF_HDRS}).then(async r=>{if(!r.ok)alert('✗ '+await r.text());load()})}
-function presetDns(ip){dnsip.value=ip;saveDns()}
-function dnsMode(m){fetch('/setdns?'+m+'=1',{headers:CSRF_HDRS}).then(load)}
+qt.addEventListener('click',e=>{let u=e.target.dataset.u;if(u)act(u+'?d='+encodeURIComponent(e.target.dataset.d),e.target)});
+function addDom(b){let d=dom.value.trim();if(d){act('/addblock?d='+encodeURIComponent(d),b);dom.value=''}}
+ct.addEventListener('click',e=>{if(e.target.classList.contains('ban'))act('/ban?ip='+e.target.dataset.ip,e.target)});
+cl.addEventListener('click',e=>{if(e.target.classList.contains('rmbtn'))act('/unblock?d='+encodeURIComponent(e.target.dataset.d),e.target)});
+function addAllow(b){let d=adom.value.trim();if(d){act('/allow?d='+encodeURIComponent(d),b);adom.value=''}}
+rb.addEventListener('click',e=>{if(e.target.classList.contains('alw'))act('/allow?d='+encodeURIComponent(e.target.dataset.d),e.target)});
+al.addEventListener('click',e=>{if(e.target.classList.contains('unal'))act('/unallow?d='+encodeURIComponent(e.target.dataset.d),e.target)});
+ct.addEventListener('click',e=>{if(!e.target.classList.contains('nm'))return;let n=prompt('Device name (empty to remove)',e.target.dataset.name);if(n!==null)act('/name?mac='+encodeURIComponent(e.target.dataset.mac)+'&n='+encodeURIComponent(n),e.target)});
+function saveUpd(b){act('/setupdate?u='+encodeURIComponent(uurl.value.trim())+'&h='+(parseInt(uiv.value)||24),b)}
+function fetchNow(b){ustat.textContent='fetching...';act('/fetchnow',b)}
+function forgetWifi(b){b.disabled=true;fetch('/forgetwifi',{headers:CSRF_HDRS}).then(r=>r.text()).then(t=>alert(t),()=>b.disabled=false)}
+function saveDns(b){let v=dnsip.value.trim();if(v)act('/setdns?ip='+encodeURIComponent(v),b)}
+function presetDns(ip,b){dnsip.value=ip;saveDns(b)}
+function dnsMode(m,b){act('/setdns?'+m+'=1',b)}
 fwf.onsubmit=async e=>{e.preventDefault();let f=fwb.files[0];if(!f)return;fwmsg.textContent='flashing '+(f.size/1048576).toFixed(2)+' MB...';
 let fd=new FormData();fd.append('f',f);
+await busy([...fwf.querySelectorAll('input,button')],async()=>{
 try{let r=await fetch('/update',{method:'POST',headers:CSRF_HDRS,body:fd});
 if(r.ok)await rebooted();else fwmsg.textContent='✗ '+await r.text();}
-catch(_){await rebooted();}};
+catch(_){await rebooted();}})};
 // Waits for the board to return; a fresh uptime proves it really restarted.
 async function rebooted(){const nap=ms=>new Promise(r=>setTimeout(r,ms));
 fwmsg.textContent='✓ rebooting, about 15s...';await nap(8000);
 for(let i=0;i<20;i++){try{let s=await(await fetch('/stats.json',{signal:AbortSignal.timeout(3000)})).json();
-fwmsg.textContent=s.uptime==='0d 0h 0m'?'✓ update installed, board is back':'✗ board did not restart; not installed';fwf.reset();return}catch(_){await nap(2000)}}
+fwmsg.textContent=s.up<60?'✓ update installed, board is back':'✗ board did not restart; not installed';fwf.reset();return}catch(_){await nap(2000)}}
 fwmsg.textContent='✗ board not back; check power, then reload';}
 upf.onsubmit=async e=>{e.preventDefault();let f=blf.files[0];if(!f)return;
 upmsg.textContent='uploading '+(f.size/1048576).toFixed(2)+' MB...';
 let fd=new FormData();fd.append('f',f);
+await busy([...upf.querySelectorAll('input,button')],async()=>{
 try{let r=await fetch('/upload',{method:'POST',headers:CSRF_HDRS,body:fd});upmsg.textContent=r.ok?'✓ updated':'✗ '+await r.text();}
-catch(_){upmsg.textContent='✗ upload failed';}
+catch(_){upmsg.textContent='✗ upload failed';}});
 blf.value='';setTimeout(load,600);};
 // One tab per URL hash, so a reload stays where you were.
 function tab(){let want=location.hash.slice(1).split('/')[0],links=[...document.querySelectorAll('nav a')];

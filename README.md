@@ -70,7 +70,7 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    subgraph List [Blocklist: dashboard upload or scheduled download]
+    subgraph List ["Blocklist: dashboard upload or scheduled download"]
         N[Write new file beside the old] --> V{Complete and sorted?}
         V -- yes --> W[Replace the old list]
         V -- no --> K[Keep the old list]

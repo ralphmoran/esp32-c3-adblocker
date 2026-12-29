@@ -368,6 +368,8 @@ Know these before relying on it.
 - Anything away from your home network.
 - Ads served from the same domain as the content, such as video ads.
 - `Ban` stops lookups only; open connections continue.
+- A banned phone can switch to cellular and keep browsing.
+- A phone that changes its private Wi-Fi address escapes its ban.
 
 **Security**
 - The dashboard is plain HTTP; a LAN sniffer can read the password.
@@ -383,8 +385,18 @@ Know these before relying on it.
 - ESP32 limits: 96 devices, 32 names, 32 bans, 200 entries per list.
 - Device counts and pause state reset on reboot.
 
+**Dashboard**
+- *Started* shows when the board rebooted, not why.
+- Table rows redraw every 3 seconds, so a busy button may look enabled.
+
 ## Gotchas (learned the hard way)
 
+- **Firmware over WiFi:** tap `BOOT`; holding it 5 seconds erases WiFi and password.
+- **iPhones:** Connectivity Assist loads blocked pages over cellular. Turn it off.
+- **Unblocking** can take a minute, because devices cache blocked answers.
+- **`0.0.0.0` on a computer** may show your own local web server.
+- **Work VPNs** send some domains to their own DNS, skipping the board.
+- **A large list** can't be updated over WiFi; use `pio run -t uploadfs`.
 - **ModemManager** (default on Fedora/Ubuntu) grabs `/dev/ttyACM0` and toggles
   DTR/RTS, which **resets the C3** and blocks serial. Fix:
   ```bash

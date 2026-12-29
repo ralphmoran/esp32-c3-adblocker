@@ -57,9 +57,12 @@ button:disabled{opacity:.5;cursor:default}
 </section>
 <section id=t-devices>
 <div id=devlist><h2>Devices</h2><div class=mut>Open a device to see what it looked up.</div>
-<div class=tw><table id=ct><thead><tr><th>Device</th><th>MAC</th><th>Blocked</th><th>Allowed</th><th></th></tr></thead><tbody></tbody></table></div></div>
+<div class=tw><table id=ct><thead><tr><th>Device</th><th>Group</th><th>MAC</th><th>Blocked</th><th>Allowed</th><th></th></tr></thead><tbody></tbody></table></div>
+<h2>Groups</h2><div class=mut>Pick a device's group above. Block domains for a group under Domains.</div>
+<div class=row><input id=gname maxlength=24 placeholder="Kids" aria-label="New group name"><button class=go onclick=addGroup(this)>Add group</button></div>
+<div class=tw><table id=gt><tbody></tbody></table></div></div>
 <div id=devone hidden><p><a href=#devices>&larr; All devices</a></p><h2 id=devname></h2>
-<div class=mut>Recent domain names only, cleared on reboot. Allow and Block apply to every device.</div>
+<div class=mut>Recent domain names only, cleared on reboot. Allow and Block apply to every device; "here" means only this one.</div>
 <div class=row><select id=qres aria-label=Result><option value="">Blocked and allowed</option><option value=1>Blocked</option><option value=0>Allowed</option></select></div>
 <div class=tw><table id=qt><thead><tr><th>Domain</th><th>Result</th><th>Times</th><th>Ago</th><th></th></tr></thead><tbody></tbody></table></div></div>
 </section>
@@ -67,6 +70,9 @@ button:disabled{opacity:.5;cursor:default}
 <h2>Allowed</h2><div class=mut>Never blocked, subdomains included.</div>
 <div class=row><input id=adom placeholder="example.com" aria-label="Domain to allow"><button class=go onclick=addAllow(this)>Allow domain</button></div>
 <div class=tw><table id=al><tbody></tbody></table></div>
+<h2>Blocked for a group or device</h2><div class=mut>Beats the allow list, and stays on while blocking is paused.</div>
+<div class=row><input id=rdom placeholder="video.example.com" aria-label="Domain to block for one target"><select id=rtarget aria-label="Group or device"></select><button class=go onclick=addRule(this)>Block for them</button></div>
+<div class=tw><table id=rl><tbody></tbody></table></div>
 <h2>Blocked by you</h2><div class=mut>Added on top of the blocklist.</div>
 <div class=row><input id=dom placeholder="ads.example.com" aria-label="Domain to block"><button class=go onclick=addDom(this)>Block domain</button></div>
 <div class=tw><table id=cl><tbody></tbody></table></div>
@@ -106,7 +112,8 @@ await busy([b],async()=>{try{let r=await fetch(url,{headers:CSRF_HDRS});if(!r.ok
 function togglePause(b){act(blockstate.dataset.on=='1'?'/pause?s='+pausedur.value:'/resume',b)}
 const PER_PAGE=10,pages={};
 // Renders one page of rows; a Prev/Next bar appears only when there is more than one.
-function show(t,rows,empty){let last=Math.max(0,Math.ceil(rows.length/PER_PAGE)-1),p=pages[t.id]=Math.min(pages[t.id]||0,last);
+function show(t,rows,empty){if(t.contains(document.activeElement)&&document.activeElement.tagName==='SELECT')return;
+let last=Math.max(0,Math.ceil(rows.length/PER_PAGE)-1),p=pages[t.id]=Math.min(pages[t.id]||0,last);
 t.tBodies[0].innerHTML=rows.slice(p*PER_PAGE,(p+1)*PER_PAGE).join('')||`<tr><td class=mut>${empty}</td></tr>`;
 let bar=document.getElementById(t.id+'pg');if(!bar){bar=document.createElement('div');bar.id=t.id+'pg';bar.className='pager';t.after(bar);
 bar.onclick=e=>{let d=+e.target.dataset.d;if(d){pages[t.id]+=d;load()}}}
@@ -121,11 +128,17 @@ pausebtn.textContent=on?'Pause':'Resume';pausedur.style.display=on?'':'none';
 sys.innerHTML=[['Total blocked',fmt(s.blocked),'b'],['Total allowed',fmt(s.allowed),'a'],['Share blocked',(100*s.blocked/(s.blocked+s.allowed||1)).toFixed(1)+' %',''],['Blocklist domains',fmt(s.domains),''],
 ['Devices',s.clients.length,''],['WiFi',s.rssi+' dBm',''],['Temp',s.temp+' °C',''],['Free RAM',Math.round(s.heap/1024)+' KB',''],['Uptime',s.uptime,''],['Started',new Date(Date.now()-s.up*1000).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),'']]
 .map(c=>`<div class=card><div class="v ${c[2]}">${c[1]}</div><div class=l>${c[0]}</div></div>`).join('');
+groups=s.groups;rules=s.rules;devices=s.clients;
+const gopts=g=>'<option value=0>No group</option>'+groups.map(x=>`<option value=${x.id}${x.id===g?' selected':''}>${esc(x.name)}</option>`).join('');
 show(ct,s.clients.sort((a,b)=>(b.blocked+b.allowed)-(a.blocked+a.allowed)).map(c=>
-`<tr><td>${c.name?esc(c.name)+'<br><span class=mut>'+c.ip+'</span>':c.ip}${c.banned?' <span class=tag>BANNED</span>':''}</td><td>${c.mac}</td>
+`<tr><td>${c.name?esc(c.name)+'<br><span class=mut>'+c.ip+'</span>':c.ip}${c.banned?' <span class=tag>BANNED</span>':''}</td><td><select class=grp data-mac="${c.mac}" aria-label=Group>${gopts(c.group)}</select></td><td>${c.mac}</td>
 <td class=b>${fmt(c.blocked)}</td><td class=a>${fmt(c.allowed)}</td>
 <td class=end><a class=btn href="#devices/${c.ip}">Activity</a> <button class=ban data-ip="${c.ip}">${c.banned?'Unban':'Ban'}</button> <button class=nm data-mac="${c.mac}" data-name="${esc(c.name)}">Name</button></td></tr>`),'no devices yet');
 let who=Object.fromEntries(s.clients.map(c=>[c.ip,c.name||c.ip]));
+show(gt,groups.map(g=>`<tr><td>${esc(g.name)}</td><td class=mut>${devices.filter(c=>c.group===g.id).length} seen</td><td class=end><button class=gdel data-id=${g.id} data-name="${esc(g.name)}">remove</button></td></tr>`),'no groups yet');
+show(rl,rules.map(r=>`<tr><td>${esc(r.d)}</td><td>${esc(targetName(r))}</td><td class=end><button data-u="${ruleUrl(r.d,r.g,r.mac)}&del=1">remove</button></td></tr>`),'none yet');
+let targets=groups.map(g=>`<option value="g=${g.id}">Group: ${esc(g.name)}</option>`).join('')+devices.filter(c=>c.mac!=='00:00:00:00:00:00').map(c=>`<option value="mac=${c.mac}">${esc(c.name||c.ip)}</option>`).join('');
+if(document.activeElement!==rtarget&&rtarget.dataset.html!==targets){let keep=rtarget.value;rtarget.dataset.html=targets;rtarget.innerHTML=targets;if(keep)rtarget.value=keep}
 show(rb,s.recent.sort((a,b)=>a.ago-b.ago).map(r=>`<tr><td>${esc(r.d)}</td><td>${esc(who[r.ip]||r.ip)}</td><td>${r.n}</td><td>${ago(r.ago)}</td><td class=end><button class=alw data-d="${esc(r.d)}">Allow</button></td></tr>`),'nothing blocked yet');
 show(al,s.allow.map(d=>`<tr><td>${esc(d)}</td><td class=end><button class=unal data-d="${esc(d)}">remove</button></td></tr>`),'none yet');
 show(cl,s.custom.map(d=>`<tr><td>${esc(d)}</td><td class=end><button class=rmbtn data-d="${esc(d)}">remove</button></td></tr>`),'none yet');
@@ -138,11 +151,29 @@ ustat.textContent=s.upstat||'—';}
 // "#devices/192.168.4.20" opens one device; anything else after the slash is ignored.
 function picked(){return(location.hash.match(/^#devices\/([0-9.]+)$/)||[])[1]}
 async function activity(who,ip){let q=await(await fetch('/queries.json')).json();
+const dev=devices.find(c=>c.ip===ip)||{};
 devname.textContent=who[ip]&&who[ip]!==ip?who[ip]+' ('+ip+')':ip;
 show(qt,q.filter(e=>e.ip===ip&&(qres.value===''||e.b==qres.value)).sort((a,b)=>a.ago-b.ago).map(e=>
-`<tr><td>${esc(e.d)}</td><td class=${e.b?'b':'a'}>${e.b?'Blocked':'Allowed'}</td><td>${e.n}</td><td>${ago(e.ago)}</td><td class=end><button data-u="${e.b?'/allow':'/addblock'}" data-d="${esc(e.d)}">${e.b?'Allow':'Block'}</button></td></tr>`),'no recent lookups');}
+`<tr><td>${esc(e.d)}</td><td class=${e.b?'b':'a'}>${e.b?'Blocked':'Allowed'}</td><td>${e.n}</td><td>${ago(e.ago)}</td><td class=end>${actions(e,dev)}</td></tr>`),'no recent lookups');}
+let groups=[],rules=[],devices=[];
+const covers=(rule,d)=>d===rule||d.endsWith('.'+rule);
+function ruleUrl(d,g,mac){return'/rule?d='+encodeURIComponent(d)+(g?'&g='+g:'&mac='+mac)}
+function targetName(r){if(r.g)return'Group: '+((groups.find(g=>g.id===r.g)||{}).name||r.g);
+let c=devices.find(c=>c.mac===r.mac);return c?c.name||c.ip:r.mac}
+function button(url,label){return`<button data-u="${esc(url)}">${label}</button>`}
+// A lookup stopped by a rule offers to lift that rule; "Allow" would not override it.
+function actions(e,dev){const hit=rules.find(r=>(r.g?r.g===dev.group:r.mac===dev.mac)&&covers(r.d,e.d));
+if(hit)return button(ruleUrl(hit.d,hit.g,hit.mac)+'&del=1',hit.g?'Unblock for group':'Unblock here');
+let html=button((e.b?'/allow':'/addblock')+'?d='+encodeURIComponent(e.d),e.b?'Allow':'Block');
+if(!e.b&&dev.mac){html+=' '+button(ruleUrl(e.d,0,dev.mac),'Block here');
+if(dev.group)html+=' '+button(ruleUrl(e.d,dev.group),'Block for group')}
+return html}
 qres.onchange=()=>{pages.qt=0;load()};
-qt.addEventListener('click',e=>{let u=e.target.dataset.u;if(u)act(u+'?d='+encodeURIComponent(e.target.dataset.d),e.target)});
+document.addEventListener('click',e=>{let u=e.target.dataset.u;if(u)act(u,e.target)});
+function addGroup(b){let n=gname.value.trim();if(n){act('/group?name='+encodeURIComponent(n),b);gname.value=''}}
+function addRule(b){let d=rdom.value.trim();if(d&&rtarget.value){act('/rule?d='+encodeURIComponent(d)+'&'+rtarget.value,b);rdom.value=''}}
+ct.addEventListener('change',e=>{if(e.target.classList.contains('grp')){e.target.blur();act('/assign?mac='+e.target.dataset.mac+'&g='+e.target.value,e.target)}});
+gt.addEventListener('click',e=>{if(e.target.classList.contains('gdel')&&confirm('Remove group "'+e.target.dataset.name+'" and its blocks?'))act('/group?del='+e.target.dataset.id,e.target)});
 function addDom(b){let d=dom.value.trim();if(d){act('/addblock?d='+encodeURIComponent(d),b);dom.value=''}}
 ct.addEventListener('click',e=>{if(e.target.classList.contains('ban'))act('/ban?ip='+e.target.dataset.ip,e.target)});
 cl.addEventListener('click',e=>{if(e.target.classList.contains('rmbtn'))act('/unblock?d='+encodeURIComponent(e.target.dataset.d),e.target)});

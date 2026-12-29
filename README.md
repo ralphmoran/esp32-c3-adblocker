@@ -25,6 +25,7 @@ query in ──▶ extract domain ──▶ FNV-1a hash (+ parent suffixes)
 | Login | Required everywhere; lockout after five wrong passwords |
 | Dashboard | Tabs, per-device activity, names, allow list |
 | Bans | Follow the device's MAC, not its IP |
+| Groups | Block domains for one device or a group of them |
 | DNS | Own task, never waits for the resolver, survives bursts |
 | Updates | Old list kept until the new one checks out |
 | Firmware over WiFi | Needs a `BOOT` press |
@@ -40,7 +41,9 @@ flowchart TD
     D[Device asks for a name] --> Q[Receive task queues it]
     Q --> B{Device banned?}
     B -- yes --> Z[Answer 0.0.0.0]
-    B -- no --> P{Blocking paused?}
+    B -- no --> G1{Blocked for this device or group?}
+    G1 -- yes --> Z
+    G1 -- no --> P{Blocking paused?}
     P -- yes --> F[Forward to resolver]
     P -- no --> A{On allow list?}
     A -- yes --> F
@@ -349,6 +352,14 @@ dig @<c3-ip> doubleclick.net   # -> 0.0.0.0  (blocked)
 dig @<c3-ip> github.com        # -> real IP  (forwarded)
 ```
 
+## Groups and per-device blocks
+
+- Devices tab: add a group, then pick each device's group (one per device).
+- Domains tab: block a domain for a group or one device.
+- These beat the allow list and stay on while blocking is paused.
+- Up to 8 groups, 32 grouped devices, 100 rules; subdomains included.
+- Not available on the ESP8266, which can't see MAC addresses.
+
 ## Limitations
 
 Know these before relying on it.
@@ -369,7 +380,7 @@ Know these before relying on it.
 - Ads served from the same domain as the content, such as video ads.
 - `Ban` stops lookups only; open connections continue.
 - A banned phone can switch to cellular and keep browsing.
-- A phone that changes its private Wi-Fi address escapes its ban.
+- A phone that changes its private Wi-Fi address escapes its ban and group.
 
 **Security**
 - The dashboard is plain HTTP; a LAN sniffer can read the password.

@@ -34,6 +34,7 @@
 #include "auth.h"              // stored admin password + setup code (nothing compiled in)
 #include "domain_rules.h"      // domain/name validation + recent-blocked ring
 #include "dns_rules.h"         // queries waiting for the upstream reply
+#include "group_rules.h"       // device groups and per-device blocks
 
 // ---- config ----
 #ifndef UPSTREAM_IP
@@ -106,6 +107,10 @@ struct DeviceName { uint8_t mac[6]; char name[NAME_MAX_LEN + 1]; };
 DeviceName names[MAX_NAMES]; int numNames = 0;
 
 BanList<32> banned;                   // devices refused all lookups, saved to /banned.txt
+#ifndef RULE_MAX
+#define RULE_MAX 100                  // about 108 bytes each
+#endif
+static Policy<RULE_MAX> policy;       // saved to /policy.bin
 
 // remote blocklist auto-update
 String updateUrl = "";              // URL of a prebuilt blocklist.bin (e.g. GitHub release asset)
@@ -348,6 +353,21 @@ static void saveBanned() {                     // web side only, the single writ
   f.close();
 }
 
+// ---------- groups and rules ----------
+static const char* POLICY_PATH = "/policy.bin";
+static void loadPolicy() {                     // a file of another size is from another build
+  File f = LittleFS.open(POLICY_PATH, "r"); if (!f) return;
+  if (f.size() != sizeof(policy) || f.read((uint8_t*)&policy, sizeof(policy)) != sizeof(policy) || !policy.valid())
+    policy = Policy<RULE_MAX>();
+  f.close();
+}
+static bool savePolicy() {                     // web side only; replaced atomically
+  File f = LittleFS.open("/policy.new", "w"); if (!f) return false;
+  const bool whole = f.write((const uint8_t*)&policy, sizeof(policy)) == sizeof(policy);
+  f.close();
+  return whole && LittleFS.rename("/policy.new", POLICY_PATH);
+}
+
 // ---------- client table ----------
 static void getMac(uint32_t ip, uint8_t* mac) {
   memset(mac, 0, 6);
@@ -554,8 +574,10 @@ static void answerQuery(const Packet& p, int qlen) {
     StateGuard g;
     Dev* c = getClient((uint32_t)cip);
     bool ban = banned.has(c->mac, (uint32_t)cip);
-    bool listed = !ban && blockingOn && dl && !isAllowed(domain) && (numHashes || custom.n) && isBlocked(domain);
-    blocked = ban || listed;
+    // Family rules: they beat the allow list and stay on while blocking is paused.
+    bool ruled = !ban && dl && policy.blocks(c->mac, domain);
+    bool listed = !ban && !ruled && blockingOn && dl && !isAllowed(domain) && (numHashes || custom.n) && isBlocked(domain);
+    blocked = ban || ruled || listed;
     if (dl) queries.add(domain, (uint32_t)cip, blocked, millis());
     if (listed) recentBlocked.add(domain, (uint32_t)cip, true, millis());
     if (blocked) { totalBlocked++; c->blocked++; }
@@ -687,7 +709,19 @@ static bool clientItem(int i, String& s) {
   const int n = nameIndex(c.mac);
   s = "{\"ip\":\"" + IPAddress(c.ip).toString() + "\",\"name\":\"" + (n >= 0 ? jesc(names[n].name) : String()) +
       "\",\"mac\":\"" + macStr(c.mac) + "\",\"blocked\":" + c.blocked + ",\"allowed\":" + c.allowed +
-      ",\"banned\":" + (banned.has(c.mac, c.ip) ? "true" : "false") + "}";
+      ",\"banned\":" + (banned.has(c.mac, c.ip) ? "true" : "false") + ",\"group\":" + policy.groupOf(c.mac) + "}";
+  return true;
+}
+static String groupsJson() {                   // at most GROUP_MAX short entries
+  String j;
+  for (int id = 1; id <= GROUP_MAX; id++)
+    if (policy.exists(id)) j += String(j.length() ? "," : "") + "{\"id\":" + id + ",\"name\":\"" + jesc(policy.groupName(id)) + "\"}";
+  return j;
+}
+static bool ruleItem(int i, String& s) {
+  if (i >= policy.ruleCount()) return false;
+  const Rule& r = policy.ruleAt(i);
+  s = String("{\"d\":\"") + r.domain + "\",\"g\":" + r.group + ",\"mac\":\"" + (r.group ? String() : macStr(r.mac)) + "\"}";
   return true;
 }
 static void handleStats() {
@@ -709,6 +743,10 @@ static void handleStats() {
   Chunked out;
   out.begin(head.c_str());
   out.array(clientItem);
+  String groups;
+  { StateGuard g; groups = groupsJson(); }
+  out.add("],\"groups\":[" + groups + "],\"rules\":[");
+  out.array(ruleItem);
   out.add("],\"custom\":[");
   out.array([](int i, String& s) { return setItem(custom, i, s); });
   out.add("],\"allow\":[");
@@ -738,6 +776,29 @@ static bool requireAuth() {                 // state changes: CSRF header + logi
   return requireLogin();
 }
 static void replyDone(bool ok) { web.send(ok ? 200 : 400, "text/plain", ok ? "ok" : "rejected: invalid value or list full"); }
+// Applies a change under the lock, then saves it.
+template <typename F> static void changePolicy(F change) {
+  bool ok;
+  { StateGuard g; ok = change(); }
+  replyDone(ok && savePolicy());
+}
+static void handleGroup() {                    // /group?name=Kids  or  /group?del=1
+  if (!requireAuth()) return;
+  changePolicy([] { return web.hasArg("del") ? policy.removeGroup(web.arg("del").toInt()) : policy.addGroup(web.arg("name").c_str()) != 0; });
+}
+static void handleAssign() {                   // /assign?mac=..&g=1  (g=0 leaves)
+  if (!requireAuth()) return;
+  changePolicy([] { uint8_t mac[6]; return parseMac(web.arg("mac").c_str(), mac) && policy.assign(mac, web.arg("g").toInt()); });
+}
+static void handleRule() {                     // /rule?d=x.com&g=1  or  &mac=..; &del=1 removes
+  if (!requireAuth()) return;
+  changePolicy([] {
+    const int id = web.arg("g").toInt();
+    uint8_t mac[6] = {};
+    if (!id && !parseMac(web.arg("mac").c_str(), mac)) return false;
+    return web.hasArg("del") ? policy.removeRule(id, mac, web.arg("d").c_str()) : policy.addRule(id, mac, web.arg("d").c_str());
+  });
+}
 static void handleBan() {
   if (!requireAuth()) return;
   IPAddress ip;
@@ -1152,7 +1213,7 @@ void setup() {
 #endif
   reopenBlocklist();
   Serial.printf("blocklist: %u domains\n", numHashes);
-  loadSet(custom); loadSet(allowed); loadNames(); loadBanned(); loadUpdateCfg(); upstreamLoad();
+  loadSet(custom); loadSet(allowed); loadNames(); loadBanned(); loadPolicy(); loadUpdateCfg(); upstreamLoad();
   Serial.printf("custom: %d, allowed: %d, banned: %d\n", custom.n, allowed.n, banned.size());
   Serial.printf("[mem] free heap %u bytes\n", (unsigned)ESP.getFreeHeap());
 
@@ -1178,6 +1239,9 @@ void setup() {
   web.on("/stats.json", handleStats);
   web.on("/queries.json", handleQueries);
   web.on("/ban", handleBan);
+  web.on("/group", handleGroup);
+  web.on("/assign", handleAssign);
+  web.on("/rule", handleRule);
   // The newest choice wins: blocking a domain drops its allow entry, and vice versa.
   web.on("/addblock", []() { if (!requireAuth()) return; removeDomain(allowed, web.arg("d")); replyDone(addDomain(custom, web.arg("d"))); });
   web.on("/unblock",  []() { if (!requireAuth()) return; replyDone(removeDomain(custom, web.arg("d"))); });

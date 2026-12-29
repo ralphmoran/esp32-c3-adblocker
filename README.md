@@ -140,7 +140,7 @@ What changes on the ESP8266 (the C3 and classic-ESP32 builds are untouched):
 
 | | ESP32-C3 | ESP8266 |
 |---|---|---|
-| Flash used | ~1.35 MB of 1.375 MB | ~0.50 MB of a 1,044,464-byte app slot |
+| Flash used | ~1.30 MB of 1.375 MB | ~0.50 MB of a 1,044,464-byte app slot |
 | Static RAM | ~100 KB of 320 KB | ~55 KB of 80 KB |
 | Flash index (`INDEX_ENTRIES`) | 4096 | 1024 |
 | Hash cache (`CACHE_SIZE`) | 256 | 64 |
@@ -214,6 +214,8 @@ pio run -t uploadfs          # classic ESP32: add -e esp32dev to BOTH commands
 # 4. watch it boot, note the IP / open the dashboard
 pio device monitor          # -> http://c3adblock.local
 ```
+
+The dashboard lives in `src/page.h`; the build compresses it (`tools/gzip_page.py`).
 
 ### Your own blocklists
 

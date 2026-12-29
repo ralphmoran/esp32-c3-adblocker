@@ -630,7 +630,7 @@ static String htmlEscape(const String& s) {
   return o;
 }
 
-#include "page.h"   // dashboard HTML (PROGMEM) — see issue #6
+#include "page_gz.h"   // dashboard, compressed from page.h at build time
 
 // ---------- login ----------
 static const char* ADMIN_USER = "admin";
@@ -1235,7 +1235,11 @@ void setup() {
 #else
   { const char* hdrs[] = { CSRF_HEADER }; web.collectHeaders(hdrs, 1); }
 #endif  // needed for requireAuth()'s CSRF check
-  web.on("/", []() { if (requireLogin()) web.send_P(200, "text/html", PAGE); });
+  web.on("/", []() {
+    if (!requireLogin()) return;
+    web.sendHeader("Content-Encoding", "gzip");
+    web.send_P(200, "text/html", (PGM_P)PAGE_GZ, sizeof(PAGE_GZ));
+  });
   web.on("/stats.json", handleStats);
   web.on("/queries.json", handleQueries);
   web.on("/ban", handleBan);

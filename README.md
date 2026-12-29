@@ -397,6 +397,8 @@ Know these before relying on it.
 - **`0.0.0.0` on a computer** may show your own local web server.
 - **Work VPNs** send some domains to their own DNS, skipping the board.
 - **A large list** can't be updated over WiFi; use `pio run -t uploadfs`.
+- **One program per USB port:** close the serial monitor before flashing.
+  The build stops with `USB PORT BUSY` and names the program (needs `lsof`).
 - **ModemManager** (default on Fedora/Ubuntu) grabs `/dev/ttyACM0` and toggles
   DTR/RTS, which **resets the C3** and blocks serial. Fix:
   ```bash

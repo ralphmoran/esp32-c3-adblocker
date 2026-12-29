@@ -348,6 +348,40 @@ dig @<c3-ip> doubleclick.net   # -> 0.0.0.0  (blocked)
 dig @<c3-ip> github.com        # -> real IP  (forwarded)
 ```
 
+## Limitations
+
+Know these before relying on it.
+
+**Activity log**
+- Holds 100 entries, shared by all devices; busy devices crowd out quiet ones.
+- One entry per domain, device and result; repeats raise `Times`.
+- When full, the entry unseen longest is replaced.
+- *Recently blocked* separately keeps 20.
+- Lives in memory: a reboot or power cut erases it.
+- Not a history. It records names only, never pages or content.
+- Repeat visits answered from a device's cache aren't seen.
+
+**What it can't block**
+- Lookups that skip it: VPN, cellular data, Private Relay, "secure DNS".
+- Devices with a hardcoded DNS server, or an IPv6 one from your router.
+- Anything away from your home network.
+- Ads served from the same domain as the content, such as video ads.
+- `Ban` stops lookups only; open connections continue.
+
+**Security**
+- The dashboard is plain HTTP; a LAN sniffer can read the password.
+- WiFi and admin passwords are stored unencrypted in flash.
+- Firmware isn't signed.
+
+**Capacity and reliability**
+- It's your only DNS: if it's off, lookups fail.
+- A public secondary DNS avoids that, but lets ads through.
+- Lists over about 650 KB can only be updated over USB.
+- Bursts of 40 simultaneous lookups may drop a few; devices retry.
+- No DNS over TCP, so unusually large answers fail.
+- ESP32 limits: 96 devices, 32 names, 32 bans, 200 entries per list.
+- Device counts and pause state reset on reboot.
+
 ## Gotchas (learned the hard way)
 
 - **ModemManager** (default on Fedora/Ubuntu) grabs `/dev/ttyACM0` and toggles

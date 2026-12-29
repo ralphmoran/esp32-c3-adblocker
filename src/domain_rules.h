@@ -58,7 +58,8 @@ inline bool parseMac(const char* s, uint8_t* mac) {
 
 // The last N distinct (domain, device, result) lookups, in RAM only: no flash wear,
 // nothing kept after a reboot. The size is fixed at compile time, so logging can never
-// run the board out of memory; when full, the least recently seen entry is replaced.
+// run the board out of memory. When full, the device holding the most entries gives up its
+// oldest, so a chatty device cannot erase a quiet one's history.
 template <int N>
 class QueryLog {
 public:
@@ -72,7 +73,7 @@ public:
       if (entries[i].ip == ip && entries[i].blocked == blocked && !strcmp(entries[i].domain, d)) slot = i;
     if (slot < 0) {
       if (used < N) slot = used++;
-      else { slot = 0; for (int i = 1; i < N; i++) if (now - entries[i].when > now - entries[slot].when) slot = i; }
+      else slot = victim(now);
       memcpy(entries[slot].domain, d, sizeof(d));
       entries[slot].blocked = blocked; entries[slot].ip = ip; entries[slot].count = 0;
     }
@@ -82,6 +83,25 @@ public:
   const Entry& at(int i) const { return entries[i]; }
 
 private:
+  // Oldest entry of the biggest holder; between equals, the older one. One pass per device.
+  int victim(uint32_t now) const {
+    uint8_t counted[(N + 7) / 8] = {};
+    int best = 0, bestCount = 0;
+    for (int i = 0; i < N; i++) {
+      if (counted[i / 8] & (1 << (i % 8))) continue;
+      int count = 0, oldest = i;
+      for (int j = i; j < N; j++) {
+        if (entries[j].ip != entries[i].ip) continue;
+        counted[j / 8] |= 1 << (j % 8);
+        count++;
+        if (now - entries[j].when > now - entries[oldest].when) oldest = j;
+      }
+      if (count > bestCount || (count == bestCount && now - entries[oldest].when > now - entries[best].when)) {
+        best = oldest; bestCount = count;
+      }
+    }
+    return best;
+  }
   Entry entries[N] = {};
   int used = 0;
 };

@@ -51,6 +51,17 @@ static void test_log_never_grows_and_evicts_the_oldest() {
   for (int i = 0; i < log.size(); i++) TEST_ASSERT_TRUE(log.at(i).when >= 996);
 }
 
+static void test_busy_device_cannot_push_out_a_quiet_one() {
+  QueryLog<4> log;
+  log.add("quiet.com", 7, false, 1);
+  char name[16];
+  for (int i = 0; i < 100; i++) { snprintf(name, sizeof(name), "d%d.com", i); log.add(name, 1, false, 10 + i); }
+  bool kept = false; int busy = 0;
+  for (int i = 0; i < log.size(); i++) { if (log.at(i).ip == 7) kept = true; else { busy++; TEST_ASSERT_TRUE(log.at(i).when >= 107); } }
+  TEST_ASSERT_TRUE(kept);
+  TEST_ASSERT_EQUAL_INT(3, busy);              // its own newest three
+}
+
 static void test_log_ignores_unsafe_names() {
   QueryLog<4> log;
   log.add("evil\"}.com", 1, true, 1);
@@ -77,5 +88,6 @@ int main() {
   RUN_TEST(test_log_counts_repeats_per_device_and_result);
   RUN_TEST(test_log_never_grows_and_evicts_the_oldest);
   RUN_TEST(test_log_ignores_unsafe_names);
+  RUN_TEST(test_busy_device_cannot_push_out_a_quiet_one);
   return UNITY_END();
 }

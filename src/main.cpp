@@ -97,7 +97,7 @@ struct DomainSet {           // user-managed domains, persisted one per line
 DomainSet custom("/custom.txt");    // always blocked
 DomainSet allowed("/allow.txt");    // never blocked (overrides every list)
 #ifndef QUERY_LOG_SIZE
-#define QUERY_LOG_SIZE 100   // about 116 bytes each, reserved at boot
+#define QUERY_LOG_SIZE 300   // about 116 bytes each, reserved at boot; shared fairly between devices
 #endif
 QueryLog<20> recentBlocked;           // kept apart so allowed traffic cannot push blocks out
 QueryLog<QUERY_LOG_SIZE> queries;     // everything, for the Activity tab

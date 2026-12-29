@@ -354,9 +354,9 @@ dig @<c3-ip> github.com        # -> real IP  (forwarded)
 Know these before relying on it.
 
 **Activity log**
-- Holds 100 entries, shared by all devices; busy devices crowd out quiet ones.
+- Holds 300 entries (classic ESP32: 100, ESP8266: 30), shared by all devices.
 - One entry per domain, device and result; repeats raise `Times`.
-- When full, the entry unseen longest is replaced.
+- When full, the busiest device loses its own oldest entry.
 - *Recently blocked* separately keeps 20.
 - Lives in memory: a reboot or power cut erases it.
 - Not a history. It records names only, never pages or content.

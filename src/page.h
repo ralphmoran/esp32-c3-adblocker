@@ -86,6 +86,9 @@ button.ban,button.danger{color:var(--bad)}
 </section>
 </main><script>
 function fmt(n){return n.toLocaleString()}
+// Largest whole unit only: 45s, 3m, 2h, 5d, 2w, 1mo.
+function ago(s){const u=[[2592000,'mo'],[604800,'w'],[86400,'d'],[3600,'h'],[60,'m']].find(x=>s>=x[0]);
+return u?Math.floor(s/u[0])+u[1]:s+'s'}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 // A plain <img>/<form> CSRF can't set a custom header, only same-origin fetch()
 // can — so requiring this on every mutating request blocks drive-by CSRF even
@@ -115,7 +118,7 @@ show(ct,s.clients.sort((a,b)=>(b.blocked+b.allowed)-(a.blocked+a.allowed)).map(c
 <td class=b>${fmt(c.blocked)}</td><td class=a>${fmt(c.allowed)}</td>
 <td class=end><a class=btn href="#devices/${c.ip}">Activity</a> <button class=ban data-ip="${c.ip}">${c.banned?'Unban':'Ban'}</button> <button class=nm data-mac="${c.mac}" data-name="${esc(c.name)}">Name</button></td></tr>`),'no devices yet');
 let who=Object.fromEntries(s.clients.map(c=>[c.ip,c.name||c.ip]));
-show(rb,s.recent.sort((a,b)=>a.ago-b.ago).map(r=>`<tr><td>${esc(r.d)}</td><td>${esc(who[r.ip]||r.ip)}</td><td>${r.n}</td><td>${r.ago}s</td><td class=end><button class=alw data-d="${esc(r.d)}">Allow</button></td></tr>`),'nothing blocked yet');
+show(rb,s.recent.sort((a,b)=>a.ago-b.ago).map(r=>`<tr><td>${esc(r.d)}</td><td>${esc(who[r.ip]||r.ip)}</td><td>${r.n}</td><td>${ago(r.ago)}</td><td class=end><button class=alw data-d="${esc(r.d)}">Allow</button></td></tr>`),'nothing blocked yet');
 show(al,s.allow.map(d=>`<tr><td>${esc(d)}</td><td class=end><button class=unal data-d="${esc(d)}">remove</button></td></tr>`),'none yet');
 show(cl,s.custom.map(d=>`<tr><td>${esc(d)}</td><td class=end><button class=rmbtn data-d="${esc(d)}">remove</button></td></tr>`),'none yet');
 if(picked())await activity(who,picked());
@@ -129,7 +132,7 @@ function picked(){return(location.hash.match(/^#devices\/([0-9.]+)$/)||[])[1]}
 async function activity(who,ip){let q=await(await fetch('/queries.json')).json();
 devname.textContent=who[ip]&&who[ip]!==ip?who[ip]+' ('+ip+')':ip;
 show(qt,q.filter(e=>e.ip===ip&&(qres.value===''||e.b==qres.value)).sort((a,b)=>a.ago-b.ago).map(e=>
-`<tr><td>${esc(e.d)}</td><td class=${e.b?'b':'a'}>${e.b?'Blocked':'Allowed'}</td><td>${e.n}</td><td>${e.ago}s</td><td class=end><button data-u="${e.b?'/allow':'/addblock'}" data-d="${esc(e.d)}">${e.b?'Allow':'Block'}</button></td></tr>`),'no recent lookups');}
+`<tr><td>${esc(e.d)}</td><td class=${e.b?'b':'a'}>${e.b?'Blocked':'Allowed'}</td><td>${e.n}</td><td>${ago(e.ago)}</td><td class=end><button data-u="${e.b?'/allow':'/addblock'}" data-d="${esc(e.d)}">${e.b?'Allow':'Block'}</button></td></tr>`),'no recent lookups');}
 qres.onchange=()=>{pages.qt=0;load()};
 qt.addEventListener('click',e=>{let u=e.target.dataset.u;if(u)act(u+'?d='+encodeURIComponent(e.target.dataset.d))});
 function addDom(){let d=dom.value.trim();if(d){fetch('/addblock?d='+encodeURIComponent(d),{headers:CSRF_HDRS}).then(()=>{dom.value='';load()})}}

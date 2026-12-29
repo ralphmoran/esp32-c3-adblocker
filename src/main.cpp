@@ -52,7 +52,7 @@ static const uint64_t HASH_MASK = (1ULL << (HASH_BYTES * 8)) - 1;
 // Overridable from build_flags (see platformio.ini): the ESP8266 gets a 1 MB app slot
 // and ~80 KB of RAM, so it runs with a smaller index, cache and client/custom tables.
 #ifndef INDEX_ENTRIES
-#define INDEX_ENTRIES 4096   // 20 KB first-level flash index
+#define INDEX_ENTRIES 2048   // 10 KB first-level flash index; ~125 hashes per bucket at 250k
 #endif
 #ifndef CACHE_SIZE
 #define CACHE_SIZE 256       // must be power of 2
@@ -491,7 +491,7 @@ static int nextPacket(Packet& p) {
 // The prebuilt IP stack keeps only six unread datagrams per socket, so bursts of queries,
 // and of the resolver's replies, were lost. A small task above the stack's priority moves
 // each one into a longer buffer the moment it lands.
-static const size_t INBOX_BYTES = 16384;       // hundreds of queries, or dozens of large replies
+static const size_t INBOX_BYTES = 8192;        // about a hundred queries; RAM is better left to the network
 struct Stored { uint32_t ip; uint16_t port; uint8_t upstream; uint8_t data[MAX_UDP_REPLY + 1]; };
 static MessageBufferHandle_t inbox;            // one writer (receiveTask), one reader (dnsTask)
 static int dnsSock = -1, upSock = -1;

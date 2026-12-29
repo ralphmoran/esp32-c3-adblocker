@@ -8,7 +8,7 @@ Also builds for the **ESP8266** (NodeMCU / D1 mini, 4 MB flash) — see [ESP8266
 
 The trick everyone misses: you don't need to keep the blocklist in RAM. Store the
 domains as **sorted 40-bit hashes in flash** and binary-search them. 140,000+ domains
-fit in ~0.7 MB of flash and are matched in ~10 ms, using **~50 KB of RAM**.
+fit in ~0.7 MB of flash and are matched in ~10 ms; the lookup needs under 20 KB of RAM.
 
 ```
 query in ──▶ extract domain ──▶ FNV-1a hash (+ parent suffixes)
@@ -23,7 +23,8 @@ query in ──▶ extract domain ──▶ FNV-1a hash (+ parent suffixes)
 |---|---|
 | Passwords | Chosen on an encrypted setup page; nothing compiled in |
 | Login | Required everywhere; lockout after five wrong passwords |
-| Dashboard | Tabs, per-device activity, names, allow list |
+| Dashboard | Tabs, per-device activity, names, allow list, start time, safe buttons |
+| Size | 64 KB freed: compressed page, no C++ exceptions |
 | Bans | Follow the device's MAC, not its IP |
 | Groups | Block domains for one device or a group of them |
 | DNS | Own task, never waits for the resolver, survives bursts |
@@ -100,7 +101,7 @@ demand PSRAM. This project stores fixed **5-byte (40-bit) hashes in flash** inst
 |---|---|---|
 | Hardware | ESP32 + PSRAM (~$8) | ESP32-C3, no PSRAM (~$2) |
 | 141k domains | ~2.5 MB of RAM | **0.67 MB of flash** |
-| RAM used | most of it | **~50 KB** |
+| RAM for the blocklist | most of it | **under 20 KB** |
 | Lookup | string compare | ~18 flash reads (~10 ms incl. WiFi RTT) |
 | Collisions | n/a | 0 at 141k (1 at 537k) |
 
@@ -141,8 +142,8 @@ What changes on the ESP8266 (the C3 and classic-ESP32 builds are untouched):
 | | ESP32-C3 | ESP8266 |
 |---|---|---|
 | Flash used | ~1.30 MB of 1.375 MB | ~0.50 MB of a 1,044,464-byte app slot |
-| Static RAM | ~100 KB of 320 KB | ~55 KB of 80 KB |
-| Flash index (`INDEX_ENTRIES`) | 4096 | 1024 |
+| Static RAM | ~122 KB of 320 KB | ~56 KB of 80 KB |
+| Flash index (`INDEX_ENTRIES`) | 2048 | 1024 |
 | Hash cache (`CACHE_SIZE`) | 256 | 64 |
 | Tracked clients / custom domains | 96 / 200 | 32 / 50 |
 | Client identification | IP + MAC (lwIP ARP table) | IP only (no ARP table exposed) |
@@ -427,6 +428,7 @@ Know these before relying on it.
 ## Done / how it could grow
 
 - ✅ Web dashboard — per-device activity, bans, names, block and allow lists
+- ✅ Device groups with per-group and per-device blocks
 - ✅ mDNS (`c3adblock.local`) for discovery
 - ✅ OTA — firmware + blocklist update over WiFi, plus scheduled remote blocklist pulls
 - ✅ Captive-portal WiFi setup (no hardcoded creds)

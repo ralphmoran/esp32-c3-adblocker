@@ -525,6 +525,9 @@ bool WebServer::_parseForm(NetworkClient &client, const String &boundary, uint32
             log_v("PostArg Value: %s", argValue.c_str());
 
             formBytes += argName.length() + argValue.length();
+            if (formBytes > (size_t)MAX_PLAIN_BODY) {   // fields with no value lines too
+              return false;
+            }
             RequestArgument &arg = _postArgs[_postArgsLen++];
             arg.key = argName;
             arg.value = argValue;

@@ -79,7 +79,7 @@ button.ban,button.danger{color:var(--bad)}
 <div class=panel><h2>Upstream DNS</h2><p>Where allowed lookups go. Keep the default if this board is a backup resolver.</p>
 <div class=row><input id=dnsip placeholder="9.9.9.9" size=16 aria-label="Upstream DNS address"><button onclick=saveDns()>Save</button><span id=dnsmsg class=mut></span></div>
 <div class=row><button onclick="presetDns('1.1.1.1')">Cloudflare</button><button onclick="presetDns('94.140.14.14')">AdGuard</button><button onclick="dnsMode('router')">Use router's DNS</button><button onclick="dnsMode('reset')">Default (Quad9)</button></div></div>
-<div class=panel><h2>Firmware update</h2><p>Upload <code>.pio/build/&lt;env&gt;/firmware.bin</code>. First press BOOT once (do not hold); you then have 5 minutes.</p>
+<div class=panel><h2>Firmware update</h2><p>Upload <code>.pio/build/&lt;env&gt;/firmware.bin</code>. First tap the board's BOOT button once (marked B on XIAO, beside the USB plug; do not hold). Then click Flash firmware within 5 minutes.</p>
 <form id=fwf class=row><input type=file id=fwb accept=.bin><button>Flash firmware</button><span id=fwmsg class=mut></span></form></div>
 <div class=panel><h2>WiFi</h2><p>Forgets this network and reopens the setup page. The admin password stays.</p>
 <button class=danger onclick="if(confirm('Forget saved WiFi and reboot into the setup portal?'))forgetWifi()">Forget WiFi</button></div>
@@ -151,8 +151,15 @@ function presetDns(ip){dnsip.value=ip;saveDns()}
 function dnsMode(m){fetch('/setdns?'+m+'=1',{headers:CSRF_HDRS}).then(load)}
 fwf.onsubmit=async e=>{e.preventDefault();let f=fwb.files[0];if(!f)return;fwmsg.textContent='flashing '+(f.size/1048576).toFixed(2)+' MB...';
 let fd=new FormData();fd.append('f',f);
-try{let r=await fetch('/update',{method:'POST',headers:CSRF_HDRS,body:fd});fwmsg.textContent=r.ok?'✓ rebooting, reconnect in ~15s':'✗ '+await r.text();}
-catch(_){fwmsg.textContent='✓ rebooting, reconnect in ~15s';}};
+try{let r=await fetch('/update',{method:'POST',headers:CSRF_HDRS,body:fd});
+if(r.ok)await rebooted();else fwmsg.textContent='✗ '+await r.text();}
+catch(_){await rebooted();}};
+// Waits for the board to return; a fresh uptime proves it really restarted.
+async function rebooted(){const nap=ms=>new Promise(r=>setTimeout(r,ms));
+fwmsg.textContent='✓ rebooting, about 15s...';await nap(8000);
+for(let i=0;i<20;i++){try{let s=await(await fetch('/stats.json',{signal:AbortSignal.timeout(3000)})).json();
+fwmsg.textContent=s.uptime==='0d 0h 0m'?'✓ update installed, board is back':'✗ board did not restart; not installed';fwf.reset();return}catch(_){await nap(2000)}}
+fwmsg.textContent='✗ board not back; check power, then reload';}
 upf.onsubmit=async e=>{e.preventDefault();let f=blf.files[0];if(!f)return;
 upmsg.textContent='uploading '+(f.size/1048576).toFixed(2)+' MB...';
 let fd=new FormData();fd.append('f',f);

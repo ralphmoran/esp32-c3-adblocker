@@ -253,8 +253,9 @@ The dashboard at **http://c3adblock.local** does it all:
   on a schedule. With the `blocklist` workflow enabled under Actions, a list is rebuilt
   **every Monday** and published at this URL:
   `https://github.com/ralphmoran/esp32-c3-adblocker/releases/download/blocklist/blocklist.bin`
-- **Firmware** — press `BOOT` once (do not hold), then within 5 minutes upload
-  `.pio/build/c3/firmware.bin` under *Firmware update*. Or push over WiFi from the CLI:
+- **Firmware** — tap the board's `BOOT` button once (XIAO: `B`, beside the USB plug; do not
+  hold), then within 5 minutes upload `.pio/build/c3/firmware.bin` under *Firmware update*.
+  To watch the board meanwhile, connect USB and run `pio device monitor`. Or push over WiFi from the CLI:
   ```bash
   pio run -t upload --upload-port c3adblock.local --upload-protocol espota
   ```

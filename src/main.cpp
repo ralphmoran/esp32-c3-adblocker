@@ -907,7 +907,7 @@ static Login fwLogin = Login::Denied;
 static bool fwAuthOk = false;
 static void handleFwUpdateDone() {
   if (!fwAuthOk) {
-    if (fwLogin == Login::Ok) web.send(403, "text/plain", "Press BOOT once (do not hold), then upload within 5 minutes.");
+    if (fwLogin == Login::Ok) web.send(403, "text/plain", "Tap the BOOT button on the board once (do not hold), then click Flash firmware again within 5 minutes.");
     else refuseLogin(fwLogin);
     fwLogin = Login::Denied;
     return;

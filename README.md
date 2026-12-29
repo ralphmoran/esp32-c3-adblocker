@@ -4,7 +4,7 @@
 A **Pi-hole-style DNS ad-blocker** that runs on a **$2 ESP32-C3** — *no PSRAM required*.
 Also builds for the **ESP8266** (NodeMCU / D1 mini, 4 MB flash) — see [ESP8266 notes](#esp8266-notes).
 
-> 📰 Featured on [Tom's Hardware](https://www.tomshardware.com/networking/clever-hacker-fits-537-000-domains-in-a-tiny-usd5-esp32-ad-blocking-dongle-firmware-uses-only-around-50kb-of-ram-and-can-answer-blocked-lookups-in-10-milliseconds), [XDA Developers](https://www.xda-developers.com/this-tiny-esp32-powered-gadget-blocks-537000-domains-only-uses-50kb-of-ram/), and [Korben](https://korben.info/en/half-million-ad-blocking-domains-50kb-ram-esp32.html).
+> 📰 The [original project](https://github.com/M-Abozaid/esp32-c3-adblock) was featured on [Tom's Hardware](https://www.tomshardware.com/networking/clever-hacker-fits-537-000-domains-in-a-tiny-usd5-esp32-ad-blocking-dongle-firmware-uses-only-around-50kb-of-ram-and-can-answer-blocked-lookups-in-10-milliseconds), [XDA Developers](https://www.xda-developers.com/this-tiny-esp32-powered-gadget-blocks-537000-domains-only-uses-50kb-of-ram/), and [Korben](https://korben.info/en/half-million-ad-blocking-domains-50kb-ram-esp32.html).
 
 The trick everyone misses: you don't need to keep the blocklist in RAM. Store the
 domains as **sorted 40-bit hashes in flash** and binary-search them. 140,000+ domains
@@ -15,6 +15,77 @@ query in ──▶ extract domain ──▶ FNV-1a hash (+ parent suffixes)
          ──▶ binary-search the flash hash table
               ├─ hit  ──▶ answer 0.0.0.0   (sinkholed)
               └─ miss ──▶ forward to upstream resolver, relay the reply
+```
+
+## What this fork adds
+
+| Area | Change |
+|---|---|
+| Passwords | Chosen on an encrypted setup page; nothing compiled in |
+| Login | Required everywhere; lockout after five wrong passwords |
+| Dashboard | Tabs, per-device activity, names, allow list |
+| Bans | Follow the device's MAC, not its IP |
+| DNS | Own task, never waits for the resolver, survives bursts |
+| Updates | Old list kept until the new one checks out |
+| Firmware over WiFi | Needs a `BOOT` press |
+| Web server | Patched against crashes from malformed requests |
+| Tests | Unit tests for the DNS, domain and login rules |
+
+## How it works
+
+### A lookup
+
+```mermaid
+flowchart TD
+    D[Device asks for a name] --> Q[Receive task queues it]
+    Q --> B{Device banned?}
+    B -- yes --> Z[Answer 0.0.0.0]
+    B -- no --> P{Blocking paused?}
+    P -- yes --> F[Forward to resolver]
+    P -- no --> A{On allow list?}
+    A -- yes --> F
+    A -- no --> L{On your list or blocklist?}
+    L -- yes --> Z
+    L -- no --> F
+    F --> R[Relay the reply when it arrives]
+    Z --> G[Record in RAM log]
+    F --> G
+```
+
+### First start
+
+```mermaid
+flowchart LR
+    S[Power on] --> C{WiFi saved?}
+    C -- no --> H[WPA2 hotspot with setup code]
+    H --> W[Pick WiFi, create admin password]
+    W --> S
+    C -- yes --> J{Join works?}
+    J -- no --> H
+    J -- yes --> U[Blocking and dashboard up]
+    U -- hold BOOT 5 s --> X[Erase WiFi and password] --> S
+```
+
+### Updating a running board
+
+```mermaid
+flowchart TD
+    subgraph List [Blocklist: dashboard upload or scheduled download]
+        N[Write new file beside the old] --> V{Complete and sorted?}
+        V -- yes --> W[Replace the old list]
+        V -- no --> K[Keep the old list]
+    end
+    subgraph Firmware [Firmware over WiFi]
+        T[Tap BOOT] --> O[5 minute window] --> I[Upload with admin password] --> E[Verify and reboot]
+    end
+```
+
+### Working on the code
+
+```mermaid
+flowchart LR
+    C[Change] --> T[pio test -e native] --> B[Build c3, esp32dev, esp8266] --> F[Flash over USB] --> V[Check on the board]
+    B --> CI[GitHub Actions repeats tests and builds]
 ```
 
 ## Why this is interesting
@@ -66,8 +137,8 @@ What changes on the ESP8266 (the C3 and classic-ESP32 builds are untouched):
 
 | | ESP32-C3 | ESP8266 |
 |---|---|---|
-| Flash used | ~1.24 MB | ~0.50 MB of a 1,044,464-byte app slot |
-| Static RAM | 78 KB of 320 KB | 44 KB of 80 KB |
+| Flash used | ~1.35 MB of 1.375 MB | ~0.50 MB of a 1,044,464-byte app slot |
+| Static RAM | ~100 KB of 320 KB | ~55 KB of 80 KB |
 | Flash index (`INDEX_ENTRIES`) | 4096 | 1024 |
 | Hash cache (`CACHE_SIZE`) | 256 | 64 |
 | Tracked clients / custom domains | 96 / 200 | 32 / 50 |
@@ -179,9 +250,9 @@ The dashboard at **http://c3adblock.local** does it all:
 
 - **Blocklist** — drop a freshly built `blocklist.bin` into *Blocklist → Upload*, or set a
   URL under *Remote auto-update* and the device pulls a prebuilt `blocklist.bin`
-  on a schedule. A fresh default list is rebuilt **every Monday** by GitHub Actions and
-  published at a stable URL, so pasting this once keeps a device current on its own:
-  `https://github.com/M-Abozaid/esp32-c3-adblock/releases/download/blocklist/blocklist.bin`
+  on a schedule. With the `blocklist` workflow enabled under Actions, a list is rebuilt
+  **every Monday** and published at this URL:
+  `https://github.com/ralphmoran/esp32-c3-adblocker/releases/download/blocklist/blocklist.bin`
 - **Firmware** — press `BOOT` once (do not hold), then within 5 minutes upload
   `.pio/build/c3/firmware.bin` under *Firmware update*. Or push over WiFi from the CLI:
   ```bash
@@ -252,6 +323,11 @@ The dashboard is plain HTTP, so anyone able to sniff your LAN can read the passw
 
 ## Use it
 
+**iPhones:** turn off *Settings → Wi-Fi → Connectivity Assist* (older iOS: *Cellular →
+Wi-Fi Assist*). Otherwise blocked pages load over cellular.
+
+`Ban` stops name lookups only. Use your router's pause to cut internet.
+
 Point a device's DNS at the C3's IP, or add it as a **secondary resolver** behind
 your main DNS.
 
@@ -288,14 +364,17 @@ dig @<c3-ip> github.com        # -> real IP  (forwarded)
 
 ## Done / how it could grow
 
-- ✅ Web dashboard — per-client block/allow counts, ban a client, add custom domains
+- ✅ Web dashboard — per-device activity, bans, names, block and allow lists
 - ✅ mDNS (`c3adblock.local`) for discovery
 - ✅ OTA — firmware + blocklist update over WiFi, plus scheduled remote blocklist pulls
 - ✅ Captive-portal WiFi setup (no hardcoded creds)
 - ✅ Weekly blocklist release + validated updates (a bad download never replaces a working list)
 - ✅ Configurable upstream resolver
 - ⬜ One-click browser web-installer (needs a build made from the current code)
-- ⬜ DNS answer cache + non-blocking forwarding (#40, #47)
+- ✅ Non-blocking forwarding
+- ⬜ DNS answer cache (#40, #47)
+- ⬜ Signed firmware and HTTPS for the dashboard
+- ⬜ Status LED
 - ⬜ Smaller on-flash format (#3/#21): 3-byte suffixes, ~40% more domains per MB
 - ⬜ Act as the DHCP server (hand itself out as DNS) for true plug-and-play
 

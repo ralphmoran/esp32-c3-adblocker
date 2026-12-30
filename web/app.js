@@ -194,20 +194,20 @@ function pie(id, part, whole) {
     style="background:conic-gradient(var(--series) ${percent}%, var(--line) 0)"></div>`;
 }
 
-// One column per minute; each names its count on hover.
+// One column per hour; each names its count on hover.
 function columns(counts, most, width, height) {
   const slot = width / counts.length;
   return counts.map((n, i) => {
     const tall = n ? Math.max(2, n / most * height) : 1;
     const ago = counts.length - 1 - i;
     return `<rect class="${n ? '' : 'base'}" x=${(i * slot).toFixed(1)} y=${(height - tall).toFixed(1)}
-      width=${(slot - 1).toFixed(1)} height=${tall.toFixed(1)}><title>${n} lookups, ${ago ? ago + ' min ago' : 'this minute'}</title></rect>`;
+      width=${(slot - 1).toFixed(1)} height=${tall.toFixed(1)}><title>${n} lookups, ${ago ? ago + ' h ago' : 'this hour'}</title></rect>`;
   }).join('');
 }
-// Every device is drawn against the same number: the busiest minute of any of them.
-const busiestMinute = () => Math.max(1, ...activity.devices.flatMap(d => d.n));
+// Every device is drawn against the same number: the busiest hour of any of them.
+const busiestHour = () => Math.max(1, ...activity.devices.flatMap(d => d.n));
 const smallColumns = counts => `<svg class=bars viewBox="0 0 120 26" width=120 height=26 role=img
-  aria-label="Up to ${Math.max(...counts)} lookups a minute">${columns(counts, busiestMinute(), 120, 26)}</svg>`;
+  aria-label="Up to ${Math.max(...counts)} lookups an hour">${columns(counts, busiestHour(), 120, 26)}</svg>`;
 // The device page's chart, with a scale up its side and time along the bottom.
 function bigColumns(counts) {
   const most = Math.max(4, ...counts);
@@ -215,9 +215,9 @@ function bigColumns(counts) {
     const y = 8 + 120 * (1 - v / most);
     return `<line x1=34 x2=600 y1=${y} y2=${y} /><text x=28 y=${y + 4} text-anchor=end>${v}</text>`;
   }).join('');
-  return `<svg class=axis viewBox="0 0 600 146" role=img aria-label="Busiest minute: ${Math.max(...counts)} lookups">
+  return `<svg class=axis viewBox="0 0 600 146" role=img aria-label="Busiest hour: ${Math.max(...counts)} lookups">
     ${lines}<g transform="translate(34 8)">${columns(counts, most, 566, 120)}</g>
-    <text x=34 y=143>${counts.length} min ago</text><text x=600 y=143 text-anchor=end>now</text></svg>`;
+    <text x=34 y=143>${counts.length} h ago</text><text x=600 y=143 text-anchor=end>now</text></svg>`;
 }
 
 let activity = { devices: [] };
@@ -322,7 +322,7 @@ function drawDevices() {
      <td class=end><button data-group=${g.id} data-name="${esc(g.name)}">remove</button></td></tr>`), 'no groups yet');
 
   const busiest = [...stats.clients].sort((a, b) => (b.blocked + b.allowed) - (a.blocked + a.allowed));
-  $('activity-scale').textContent = `full height = ${busiestMinute()} lookups.`;
+  $('activity-scale').textContent = `full height = ${busiestHour()} lookups.`;
   showRows('device-table', busiest.map(c => {
     const title = c.name ? `${esc(c.name)}<br><span class=mut>${c.ip}</span>` : c.ip;
     const tag = c.banned ? ' <span class=tag>BANNED</span>' : c.ruled ? ' <span class=tag>BLOCKED BY RULE</span>' : '';

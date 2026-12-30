@@ -107,9 +107,9 @@
 
     <h2>Devices</h2>
     <div class=mut>Open a device to see what it looked up.
-      Columns are lookups per minute, on one shared scale: <span id=activity-scale></span></div>
+      Columns are lookups per hour, on one shared scale: <span id=activity-scale></span></div>
     <div class=tw><table id=device-table>
-      <thead><tr><th>Device</th><th>Group</th><th>MAC</th><th>Blocked</th><th>Allowed</th><th>Last 30 minutes</th><th></th></tr></thead>
+      <thead><tr><th>Device</th><th>Group</th><th>MAC</th><th>Blocked</th><th>Allowed</th><th>Last 24 hours</th><th></th></tr></thead>
       <tbody></tbody>
     </table></div>
   </div>
@@ -118,7 +118,7 @@
     <p><a href=#devices>&larr; All devices</a></p>
     <h2 id=device-title></h2>
     <div class=panel>
-      <div class=mut>Lookups per minute, last 30 minutes. Point at a column.</div>
+      <div class=mut>Lookups per hour, last 24 hours. Point at a column.</div>
       <div id=device-chart></div>
     </div>
     <div class=mut>Recent domain names only, cleared on reboot. Allow and Block apply to every device; "here" means only this one.</div>

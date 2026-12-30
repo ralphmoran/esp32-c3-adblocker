@@ -15,9 +15,9 @@ const sample = {
   },
   '/queries.json': [{ d: 'video.example.com', ip: '192.168.1.20', b: 0, n: 2, ago: 40 }],
   '/activity.json': {
-    step: 60,
+    step: 3600,
     devices: ['192.168.1.20', '192.168.1.21'].map((ip, d) =>
-      ({ ip, n: Array.from({ length: 30 }, (_, i) => Math.max(0, Math.round((d ? 12 : 40) * Math.sin(i / 3 + d * 2) + (d ? 6 : 25)))) })),
+      ({ ip, n: Array.from({ length: 24 }, (_, i) => Math.max(0, Math.round((d ? 12 : 40) * Math.sin(i / 3 + d * 2) + (d ? 6 : 25)))) })),
   },
   '/history.json': {
     step: 300, age: 20,

@@ -90,8 +90,8 @@ static uint8_t rangeBuf[MAX_RANGE * HASH_BYTES];
 #ifndef MAX_CUSTOM
 #define MAX_CUSTOM 200
 #endif
-static const uint32_t ACTIVITY_STEP_S = 60;
-static const int ACTIVITY_LEN = 30;   // 30 one-minute counts per device, under 6 KB in all
+static const uint32_t ACTIVITY_STEP_S = 3600;
+static const int ACTIVITY_LEN = 24;   // 24 hourly counts per device, under 5 KB in all
 struct Dev { uint32_t ip; uint8_t mac[6]; uint32_t blocked, allowed, lastSeen; Buckets<ACTIVITY_LEN> activity; };
 Dev clients[MAX_CLIENTS]; int numClients = 0;
 

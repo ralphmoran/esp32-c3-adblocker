@@ -363,7 +363,8 @@ dig @<c3-ip> github.com        # -> real IP  (forwarded)
 - When: always, for a while, weekly hours, or between dates.
 - A ban beats a block, which beats an allow.
 - Rules override both domain lists and stay on while blocking is paused.
-- Weekly hours need a time zone (Rules tab) and internet time.
+- Weekly hours need a time zone, set on the Rules tab.
+- Time comes from your router, else public servers, else your browser.
 - After a power cut, dated bans stay on; weekly hours wait for the time.
 - Up to 8 groups, 32 grouped devices, 100 rules; subdomains included.
 - Not available on the ESP8266, which can't see MAC addresses.

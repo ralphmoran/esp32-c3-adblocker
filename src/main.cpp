@@ -34,6 +34,7 @@
 #include "auth.h"              // stored admin password + setup code (nothing compiled in)
 #include "domain_rules.h"      // domain/name validation + recent-blocked ring
 #include "dns_rules.h"         // queries waiting for the upstream reply
+#include <sys/time.h>
 #include "group_rules.h"       // device groups and per-device blocks
 
 // ---- config ----
@@ -375,7 +376,8 @@ static bool savePolicy() {                     // web side only; replaced atomic
 }
 
 // ---------- clock ----------
-// Schedules need the time of day; NTP supplies it, the chosen zone localises it.
+// Schedules need the time of day. The router is asked first, then public servers;
+// a signed-in browser fills in if none answers. The chosen zone localises it.
 static Clock clockNow() {                      // call with the state lock held
   static Clock c = {};
   const time_t t = time(nullptr);
@@ -393,7 +395,9 @@ static void startClock() {
   File f = LittleFS.open("/tz.txt", "r");
   if (f) { String z = f.readStringUntil('\n'); z.trim(); if (validZone(z.c_str())) timeZone = z; f.close(); }
 #if !defined(ESP8266)
-  configTzTime(timeZone.length() ? timeZone.c_str() : "UTC0", "pool.ntp.org", "time.google.com");
+  static char router[16];                      // SNTP keeps the pointer
+  strlcpy(router, WiFi.gatewayIP().toString().c_str(), sizeof(router));
+  configTzTime(timeZone.length() ? timeZone.c_str() : "UTC0", router, "pool.ntp.org", "time.google.com");
 #endif
   applyZone();
 }
@@ -859,6 +863,16 @@ static void handleRule() {                     // /rule?a=1&d=x.com&g=1&days=62&
   if (!requireAuth()) return;
   changePolicy([] { return web.hasArg("del") ? policy.removeRule(web.arg("del").toInt()) : addRuleFromRequest(); });
 }
+static void handleBrowserTime() {              // /time?t=epoch; only while no server has answered
+  if (!requireAuth()) return;
+  uint32_t t;
+  bool ok = argNumber("t", UINT32_MAX, &t) && t > 1700000000;
+  if (ok && time(nullptr) <= 1700000000) {
+    const struct timeval tv = {(time_t)t, 0};
+    ok = settimeofday(&tv, nullptr) == 0;
+  }
+  replyDone(ok);
+}
 static void handleTimeZone() {                 // /timezone?tz=PST8PDT,M3.2.0,M11.1.0
   if (!requireAuth()) return;
   const String z = web.arg("tz");
@@ -1283,7 +1297,7 @@ void setup() {
 #endif
   reopenBlocklist();
   Serial.printf("blocklist: %u domains\n", numHashes);
-  loadSet(custom); loadSet(allowed); loadNames(); loadBanned(); loadPolicy(); startClock(); loadUpdateCfg(); upstreamLoad();
+  loadSet(custom); loadSet(allowed); loadNames(); loadBanned(); loadPolicy(); loadUpdateCfg(); upstreamLoad();
   Serial.printf("custom: %d, allowed: %d, banned: %d\n", custom.n, allowed.n, banned.size());
   Serial.printf("[mem] free heap %u bytes\n", (unsigned)ESP.getFreeHeap());
 
@@ -1293,6 +1307,7 @@ void setup() {
   if (!connectWiFi()) startConfigPortal();   // portal blocks + reboots on save; returns only when connected
   Serial.printf("WiFi up: %s\n", WiFi.localIP().toString().c_str());
   upstreamApply();                              // DHCP is up now (matters for "router" mode)
+  startClock();                                 // needs the gateway's address
   Serial.printf("upstream DNS: %s (%s)\n", upstreamDns.toString().c_str(), upstreamSource);
   if (MDNS.begin("c3adblock")) { MDNS.addService("http", "tcp", 80); Serial.println("dashboard: http://c3adblock.local"); }
 
@@ -1317,6 +1332,7 @@ void setup() {
   web.on("/assign", handleAssign);
   web.on("/rule", handleRule);
   web.on("/timezone", handleTimeZone);
+  web.on("/time", handleBrowserTime);
   // The newest choice wins: blocking a domain drops its allow entry, and vice versa.
   web.on("/addblock", []() { if (!requireAuth()) return; removeDomain(allowed, web.arg("d")); replyDone(addDomain(custom, web.arg("d"))); });
   web.on("/unblock",  []() { if (!requireAuth()) return; replyDone(removeDomain(custom, web.arg("d"))); });

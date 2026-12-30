@@ -149,6 +149,7 @@ show(gt,groups.map(g=>`<tr><td>${esc(g.name)}</td><td class=mut>${devices.filter
 show(rl,rules.map(r=>`<tr><td>${esc(ruleName(r))}</td><td>${esc(targetName(r))}</td><td>${esc(whenText(r))}</td><td class=${r.on?'b':'mut'}>${r.on?'on':r.until&&r.until*1000<Date.now()?'ended':'waiting'}</td><td class=end><button data-u="/rule?del=${r.id}">remove</button></td></tr>`),'no rules yet');
 let targets=groups.map(g=>`<option value="g=${g.id}">Group: ${esc(g.name)}</option>`).join('')+devices.filter(c=>c.mac!=='00:00:00:00:00:00').map(c=>`<option value="mac=${c.mac}">${esc(c.name||c.ip)}</option>`).join('');
 if(document.activeElement!==rtarget&&rtarget.dataset.html!==targets){let keep=rtarget.value;rtarget.dataset.html=targets;rtarget.innerHTML=targets;if(keep)rtarget.value=keep}
+if(s.clockSet===false)fetch('/time?t='+Math.floor(Date.now()/1000),{headers:CSRF_HDRS});
 btime.textContent=s.clock||(s.clockSet?'choose a time zone below':'not known yet');
 if(document.activeElement!==tz&&!tz.dataset.picked)tz.value=s.tz||browserZone();
 show(rb,s.recent.sort((a,b)=>a.ago-b.ago).map(r=>`<tr><td>${esc(r.d)}</td><td>${esc(who[r.ip]||r.ip)}</td><td>${r.n}</td><td>${ago(r.ago)}</td><td class=end><button class=alw data-d="${esc(r.d)}">Allow</button></td></tr>`),'nothing blocked yet');

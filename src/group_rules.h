@@ -67,6 +67,22 @@ inline bool validZone(const char* z) {
   return strspn(z, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789<>+-,./:") == n;
 }
 
+// What a group's lookups get, beyond the rules. Saved as one small block.
+enum { FILTER_SAFE_SEARCH = 1, FILTER_FAMILY = 2 };
+struct GroupFilters {
+  uint8_t flags[GROUP_MAX];
+  uint8_t get(int id) const { return id >= 1 && id <= GROUP_MAX ? flags[id - 1] : 0; }
+  bool set(int id, int value) {
+    if (id < 1 || id > GROUP_MAX || value < 0 || value > (FILTER_SAFE_SEARCH | FILTER_FAMILY)) return false;
+    flags[id - 1] = (uint8_t)value;
+    return true;
+  }
+  bool any(uint8_t flag) const {
+    for (uint8_t f : flags) if (f & flag) return true;
+    return false;
+  }
+};
+
 // Plain data only, so it is saved and loaded as one block.
 template <int RULES>
 class Policy {

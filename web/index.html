@@ -164,6 +164,14 @@
     <tbody></tbody>
   </table></div>
 
+  <h2>Group filters</h2>
+  <div class=mut>Safe search covers Google, YouTube, Bing and DuckDuckGo. The family filter blocks adult
+    sites using Cloudflare 1.1.1.3, which then sees that group's lookups. An Allow rule overrides it.</div>
+  <div class=tw><table id=filter-table>
+    <thead><tr><th>Group</th><th>Safe search</th><th>Family filter</th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+
   <div class=panel>
     <h2>Clock</h2>
     <p>Weekly hours need your time zone. Board time: <span id=board-time>&mdash;</span></p>
@@ -213,6 +221,7 @@
     <ul>
       <li><b>Quad9</b> (default): also blocks known malware sites.</li>
       <li><b>Cloudflare</b>: fast, filters nothing.</li>
+      <li><b>Cloudflare X</b>: filters adult content and malware.</li>
       <li><b>AdGuard</b>: also blocks ads itself; your Allow list cannot undo that.</li>
       <li><b>Router's DNS</b>: whatever your router or internet provider uses.</li>
     </ul>
@@ -224,6 +233,7 @@
     <div class=row>
       <button data-dns-mode=reset>Quad9 (default)</button>
       <button data-dns-ip=1.1.1.1>Cloudflare</button>
+      <button data-dns-ip=1.1.1.3>Cloudflare X</button>
       <button data-dns-ip=94.140.14.14>AdGuard</button>
       <button data-dns-mode=router>Use router's DNS</button>
     </div>

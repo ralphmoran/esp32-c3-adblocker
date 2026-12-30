@@ -36,6 +36,7 @@
 #include "dns_rules.h"         // queries waiting for the upstream reply
 #include <sys/time.h>
 #include "history.h"           // graph samples
+#include "safe_search.h"       // restricted search and YouTube addresses
 #include "group_rules.h"       // device groups and per-device blocks
 
 // ---- config ----
@@ -113,6 +114,9 @@ BanList<32> banned;                   // devices refused all lookups, saved to /
 #define RULE_MAX 100                  // about 108 bytes each
 #endif
 static Policy<RULE_MAX> policy;       // saved to /policy.bin
+static GroupFilters filters;          // saved to /filters.bin
+static uint32_t safeAddress[SAFE_COUNT];   // looked up while safe search is in use
+static const IPAddress FAMILY_DNS(1, 1, 1, 3);   // Cloudflare: blocks adult sites and malware
 static String timeZone;               // POSIX form, saved to /tz.txt; empty until chosen
 
 // remote blocklist auto-update
@@ -384,6 +388,18 @@ static const uint32_t HISTORY_STEP_S = 300;
 static History<HISTORY_LEN> history;  // RAM only: starts empty after a restart
 static uint32_t sampledAtMs = 0;
 
+static void loadFilters() {
+  File f = LittleFS.open("/filters.bin", "r"); if (!f) return;
+  if (f.size() != sizeof(filters) || f.read((uint8_t*)&filters, sizeof(filters)) != sizeof(filters)) filters = GroupFilters{};
+  f.close();
+}
+static bool saveFilters() {
+  File f = LittleFS.open("/filters.bin", "w"); if (!f) return false;
+  const bool whole = f.write((const uint8_t*)&filters, sizeof(filters)) == sizeof(filters);
+  f.close();
+  return whole;
+}
+
 // ---------- clock ----------
 // Schedules need the time of day. The router is asked first, then public servers;
 // a signed-in browser fills in if none answers. The chosen zone localises it.
@@ -494,12 +510,14 @@ static size_t parseQuery(const uint8_t* pkt, int len, char* out, uint16_t* qtype
   if (o > 4 && strncmp(out, "www.", 4) == 0) { memmove(out, out + 4, o - 3); o -= 4; }
   return o;
 }
-static int buildBlocked(int qend, uint16_t qtype) {
+// Answers an A lookup with `ip` (blocked: 0.0.0.0); any other type gets no records.
+static int buildAnswer(int qend, uint16_t qtype, uint32_t ip = 0) {
   buf[2] = 0x81; buf[3] = 0x80; buf[6] = 0; buf[7] = (qtype == 1) ? 1 : 0; buf[8] = 0; buf[9] = 0; buf[10] = 0; buf[11] = 0;
   if (qtype != 1) return qend;
   // TTL 60 s: an unblock or unban takes effect within a minute.
   const uint8_t ans[] = {0xC0,0x0C, 0,1, 0,1, 0,0,0,60, 0,4, 0,0,0,0};
-  memcpy(buf + qend, ans, sizeof(ans)); return qend + sizeof(ans);
+  memcpy(buf + qend, ans, sizeof(ans)); memcpy(buf + qend + sizeof(ans) - 4, &ip, 4);
+  return qend + sizeof(ans);
 }
 // Forwarding never waits: the query is remembered and its reply relayed when it arrives.
 static const int MAX_UDP_REPLY = 1460;   // longer replies are cut, and flagged as truncated
@@ -597,12 +615,53 @@ static void forwardUpstream(int qlen, int qend, const IPAddress& cip, uint16_t c
   buf[0] = wid >> 8; buf[1] = wid & 0xFF;
   sendUpstream(upstream, qlen);
 }
+static void learnSafeAddress(const PendingQuery& q, int n);
+// The board looks up the restricted addresses itself, without waiting for the answer.
+static int nameQuestion(const char* name, uint8_t* out) {   // the question for an A record
+  int n = 0;
+  for (const char* label = name; *label;) {
+    const char* dot = strchr(label, '.');
+    const int len = dot ? dot - label : strlen(label);
+    out[n++] = len; memcpy(out + n, label, len); n += len;
+    label += len + (dot ? 1 : 0);
+  }
+  const uint8_t tail[] = {0, 0, 1, 0, 1};
+  memcpy(out + n, tail, sizeof(tail));
+  return n + sizeof(tail);
+}
+static void refreshSafeAddresses() {
+  static uint32_t lastMs = 0;
+  IPAddress upstream;
+  {
+    StateGuard g;
+    if (!filters.any(FILTER_SAFE_SEARCH)) return;
+    bool known = true;
+    for (int i = 0; i < SAFE_COUNT; i++) known &= safeAddress[i] || SAFE_TARGETS[i].fallback;
+    if (lastMs && millis() - lastMs < (known ? 3600000UL : 60000UL)) return;
+    upstream = upstreamDns;
+  }
+  lastMs = millis() | 1;
+  for (int i = 0; i < SAFE_COUNT; i++) {
+    memset(buf, 0, 12); buf[2] = 1; buf[5] = 1;            // recursion wanted, one question
+    const int qlen = 12 + nameQuestion(SAFE_TARGETS[i].name, buf + 12);
+    forwardUpstream(qlen, qlen, IPAddress((uint32_t)0), 0, upstream);
+  }
+}
+static void learnSafeAddress(const PendingQuery& q, int n) {
+  const uint32_t ip = firstAddress(buf, n, q.questionLen);
+  uint8_t question[64];
+  for (int i = 0; ip && i < SAFE_COUNT; i++)
+    if (nameQuestion(SAFE_TARGETS[i].name, question) == q.questionLen && !memcmp(question, buf + 12, q.questionLen)) {
+      StateGuard g; safeAddress[i] = ip;
+    }
+}
 // Only a reply from the resolver, carrying an ID and question we sent, is relayed.
 static void relayReply(const Packet& p, int n) {
   IPAddress upstream;
   { StateGuard g; upstream = upstreamDns; }
   PendingQuery q;
-  if (p.from != upstream || p.port != UPSTREAM_PORT || !pending.take(buf, n, millis(), q)) return;
+  if ((p.from != upstream && p.from != FAMILY_DNS) || p.port != UPSTREAM_PORT || !pending.take(buf, n, millis(), q)) return;
+  if (!q.ip) { learnSafeAddress(q, n); return; }   // our own lookup: nobody to relay to
   if (n >= MAX_UDP_REPLY) n = truncateReply(buf, q.questionLen);
   buf[0] = q.clientId >> 8; buf[1] = q.clientId & 0xFF;
   reply(IPAddress(q.ip), q.port, n);
@@ -613,6 +672,7 @@ static void answerQuery(const Packet& p, int qlen) {
   char domain[256]; uint16_t qtype = 0; int qend = qlen;
   size_t dl = parseQuery(buf, qlen, domain, &qtype, &qend);
   bool blocked; IPAddress upstream;
+  uint32_t safeIp = 0;
   {
     StateGuard g;
     Dev* c = getClient((uint32_t)cip);
@@ -627,12 +687,21 @@ static void answerQuery(const Packet& p, int qlen) {
     if (blocked) { totalBlocked++; c->blocked++; }
     else         { totalAllowed++; c->allowed++; }
     upstream = upstreamDns;
+    // Group filters. They stay on while paused; an Allow rule skips the family resolver.
+    const uint8_t filter = blocked ? 0 : filters.get(policy.groupOf(c->mac));
+    if (filter & FILTER_SAFE_SEARCH && (qtype == 1 || qtype == 28 || qtype == 65)) {   // A, AAAA, HTTPS
+      const int t = safeTarget(domain);
+      if (t >= 0) safeIp = safeAddress[t] ? safeAddress[t] : SAFE_TARGETS[t].fallback;
+    }
+    if (filter & FILTER_FAMILY && rule != Verdict::Allowed) upstream = FAMILY_DNS;
   }
-  if (blocked) reply(cip, cport, buildBlocked(qend, qtype));
+  if (blocked) reply(cip, cport, buildAnswer(qend, qtype));
+  else if (safeIp) reply(cip, cport, buildAnswer(qend, qtype, safeIp));
   else forwardUpstream(qlen, qend, cip, cport, upstream);
 }
 // Drain a whole burst per call (capped) instead of one datagram per call.
 static bool handleDns() {
+  refreshSafeAddresses();
   bool did = false;
   for (int budget = 0; budget < 64; budget++) {
     Packet p;
@@ -759,7 +828,7 @@ static bool clientItem(int i, String& s) {
 static String groupsJson() {                   // at most GROUP_MAX short entries
   String j;
   for (int id = 1; id <= GROUP_MAX; id++)
-    if (policy.exists(id)) j += String(j.length() ? "," : "") + "{\"id\":" + id + ",\"name\":\"" + jesc(policy.groupName(id)) + "\"}";
+    if (policy.exists(id)) j += String(j.length() ? "," : "") + "{\"id\":" + id + ",\"filter\":" + filters.get(id) + ",\"name\":\"" + jesc(policy.groupName(id)) + "\"}";
   return j;
 }
 static bool ruleItem(int i, String& s) {
@@ -865,7 +934,19 @@ template <typename F> static void changePolicy(F change) {
 }
 static void handleGroup() {                    // /group?name=Kids  or  /group?del=1
   if (!requireAuth()) return;
+  if (web.hasArg("del")) {                     // the next group to take this number starts unfiltered
+    const int id = web.arg("del").toInt();
+    bool cleared;
+    { StateGuard g; cleared = policy.exists(id) && filters.set(id, 0); }
+    if (cleared) saveFilters();
+  }
   changePolicy([] { return web.hasArg("del") ? policy.removeGroup(web.arg("del").toInt()) : policy.addGroup(web.arg("name").c_str()) != 0; });
+}
+static void handleFilter() {                   // /filter?g=1&f=3  (1 = safe search, 2 = family)
+  if (!requireAuth()) return;
+  bool ok;
+  { StateGuard g; const int id = web.arg("g").toInt(); ok = policy.exists(id) && web.hasArg("f") && filters.set(id, web.arg("f").toInt()); }
+  replyDone(ok && saveFilters());
 }
 static void handleAssign() {                   // /assign?mac=..&g=1  (g=0 leaves)
   if (!requireAuth()) return;
@@ -1331,7 +1412,7 @@ void setup() {
 #endif
   reopenBlocklist();
   Serial.printf("blocklist: %u domains\n", numHashes);
-  loadSet(custom); loadSet(allowed); loadNames(); loadBanned(); loadPolicy(); loadUpdateCfg(); upstreamLoad();
+  loadSet(custom); loadSet(allowed); loadNames(); loadBanned(); loadPolicy(); loadFilters(); loadUpdateCfg(); upstreamLoad();
   Serial.printf("custom: %d, allowed: %d, banned: %d\n", custom.n, allowed.n, banned.size());
   Serial.printf("[mem] free heap %u bytes\n", (unsigned)ESP.getFreeHeap());
 
@@ -1364,6 +1445,7 @@ void setup() {
   web.on("/history.json", handleHistory);
   web.on("/ban", handleBan);
   web.on("/group", handleGroup);
+  web.on("/filter", handleFilter);
   web.on("/assign", handleAssign);
   web.on("/rule", handleRule);
   web.on("/timezone", handleTimeZone);

@@ -372,6 +372,9 @@ dig @<c3-ip> github.com        # -> real IP  (forwarded)
 - When: always, for a while, weekly hours, or between dates.
 - A ban beats a block, which beats an allow.
 - Rules override both domain lists and stay on while blocking is paused.
+- Per group: safe search (Google, YouTube strict, Bing, DuckDuckGo).
+- Per group: family filter through Cloudflare 1.1.1.3, which sees those lookups.
+- Both stay on while paused; an Allow rule skips the family filter.
 - Weekly hours need a time zone, set on the Rules tab.
 - Time comes from your router, else public servers, else your browser.
 - After a power cut, dated bans stay on; weekly hours wait for the time.

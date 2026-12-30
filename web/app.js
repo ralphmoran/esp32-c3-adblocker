@@ -31,6 +31,7 @@ const ZONES = [
 ];
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const BAN = 0, BLOCK = 1;            // rule actions; 2 is allow
+const SAFE_SEARCH = 1, FAMILY = 2;   // group filter switches
 
 // ============================== helpers ===============================
 const $ = id => document.getElementById(id);
@@ -350,6 +351,13 @@ function drawRules() {
      <td class=${r.on ? 'b' : 'mut'}>${ruleState(r)}</td>
      <td class=end>${actionButton('/rule?del=' + r.id, 'remove')}</td></tr>`), 'no rules yet');
 
+  const filterSwitch = (group, flag, label) =>
+    `<input type=checkbox data-filter=${group.id} data-value=${group.filter ^ flag}
+      ${group.filter & flag ? 'checked' : ''} aria-label="${label} for ${esc(group.name)}">`;
+  showRows('filter-table', stats.groups.map(g =>
+    `<tr><td>${esc(g.name)}</td><td>${filterSwitch(g, SAFE_SEARCH, 'Safe search')}</td>
+     <td>${filterSwitch(g, FAMILY, 'Family filter')}</td></tr>`), 'add a group on the Devices tab first');
+
   const options =
     stats.groups.map(g => `<option value="g=${g.id}">Group: ${esc(g.name)}</option>`).join('') +
     stats.clients.filter(c => c.mac !== '00:00:00:00:00:00')
@@ -406,6 +414,10 @@ function whenQuery() {
   }
   return '&until=' + (Math.floor(Date.now() / 1000) + Number(when));     // "for 1 week"
 }
+onClick('filter-table', box => {
+  if (box.dataset.filter) act(`/filter?g=${box.dataset.filter}&f=${box.dataset.value}`, box);
+});
+
 $('add-rule').onclick = e => {
   const action = Number($('rule-action').value);
   const domain = action === BAN ? '' : $('rule-domain').value.trim();

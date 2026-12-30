@@ -117,6 +117,18 @@ static void test_ended_rules_are_purged_and_zones_checked() {
   TEST_ASSERT_FALSE(validZone(""));
 }
 
+static void test_group_filters_are_bounded() {
+  GroupFilters f = {};
+  TEST_ASSERT_FALSE(f.set(0, 1));
+  TEST_ASSERT_FALSE(f.set(GROUP_MAX + 1, 1));
+  TEST_ASSERT_FALSE(f.set(1, 4));
+  TEST_ASSERT_TRUE(f.set(2, FILTER_FAMILY));
+  TEST_ASSERT_EQUAL_INT(FILTER_FAMILY, f.get(2));
+  TEST_ASSERT_EQUAL_INT(0, f.get(0));
+  TEST_ASSERT_TRUE(f.any(FILTER_FAMILY));
+  TEST_ASSERT_FALSE(f.any(FILTER_SAFE_SEARCH));
+}
+
 static void test_rules_saved_by_the_previous_version_are_kept() {
   static PolicyV1<4> old;
   strcpy(old.groups[0], "Kids");
@@ -142,6 +154,7 @@ int main() {
   RUN_TEST(test_dates_and_an_unknown_clock);
   RUN_TEST(test_rules_are_validated_limited_and_removed);
   RUN_TEST(test_ended_rules_are_purged_and_zones_checked);
+  RUN_TEST(test_group_filters_are_bounded);
   RUN_TEST(test_rules_saved_by_the_previous_version_are_kept);
   return UNITY_END();
 }

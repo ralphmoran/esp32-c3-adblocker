@@ -101,6 +101,7 @@ button.go { background: var(--ok); border-color: var(--ok); color: var(--bg); fo
 button.ban, button.danger { color: var(--bad); }
 :focus-visible { outline: 2px solid var(--ok); outline-offset: 2px; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+input[type=checkbox] { width: 18px; height: 18px; }
 .row input:not([size]) { flex: 1; min-width: 180px; }
 .days label { white-space: nowrap; }
 .row.days input:not([size]) { min-width: 0; flex: none; }

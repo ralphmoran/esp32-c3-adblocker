@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <string.h>
 
 // One point of the dashboard graphs: what happened during one interval.
 struct Sample {
@@ -23,4 +24,12 @@ private:
   static uint16_t clamp(uint32_t n) { return n > 65535 ? 65535 : (uint16_t)n; }
   Sample data[N] = {};
   int next = 0, count = 0;
+};
+
+// Lookups per interval for one device, oldest first; the last one is still filling.
+template <int N>
+struct Buckets {
+  uint16_t n[N];
+  void count() { if (n[N - 1] < 65535) n[N - 1]++; }
+  void shift() { memmove(n, n + 1, sizeof(n) - sizeof(n[0])); n[N - 1] = 0; }
 };

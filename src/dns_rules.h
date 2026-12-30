@@ -74,6 +74,13 @@ public:
     slots[slot] = {true, upstreamId, clientId, port, (uint16_t)len, ip, now, hash(question, len)};
   }
 
+  // How many lookups are still waiting for the resolver.
+  int waiting(uint32_t now) const {
+    int n = 0;
+    for (int i = 0; i < N; i++) n += slots[i].active && now - slots[i].when <= PENDING_TIMEOUT_MS;
+    return n;
+  }
+
   // `reply` is a whole DNS message. Fills `out` and frees the slot when it answers one.
   bool take(const uint8_t* reply, int len, uint32_t now, PendingQuery& out) {
     if (len < 12) return false;

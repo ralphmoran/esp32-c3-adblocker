@@ -4,6 +4,8 @@
 // ============================== settings ==============================
 const REFRESH_MS = 3000;
 const HISTORY_REFRESH_MS = 60000;
+const ACTIVITY_REFRESH_MS = 15000;
+const LIVE_POINTS = 200;             // 10 minutes of 3-second readings
 const ROWS_PER_PAGE = 10;
 // The board refuses changes without this header, which other websites cannot send.
 const HEADERS = { 'X-Requested-With': 'c3-adblock' };
@@ -121,9 +123,10 @@ const deviceName = device => device.name || device.ip;
 // A small line graph. points: [{time, value}], value null = nothing to show.
 function drawGraph(id, points, { min, max, unit }) {
   const box = $(id);
+  if (box.matches(':hover')) return;               // do not redraw under the pointer
   const known = points.filter(p => p.value !== null);
   if (known.length < 2) {
-    box.innerHTML = '<div class=mut>The graph starts after about 10 minutes.</div>';
+    box.innerHTML = '<div class=mut>Collecting readings&hellip;</div>';
     return;
   }
   const W = 420, H = 130, LEFT = 30, RIGHT = 8, TOP = 8, BOTTOM = 16;
@@ -169,6 +172,36 @@ function drawGraph(id, points, { min, max, unit }) {
   };
 }
 
+// Readings kept by this page only, so they cost the board nothing.
+const live = { memory: [], signal: [] };
+function keepReading(series, value) {
+  series.push({ time: Date.now(), value });
+  if (series.length > LIVE_POINTS) series.shift();
+}
+
+// Small bar chart of one device's lookups; each bar names its count on hover.
+function bars(counts, step, width, height, extraClass = '') {
+  const most = Math.max(1, ...counts);
+  const slot = width / counts.length;
+  const columns = counts.map((n, i) => {
+    const tall = n ? Math.max(2, n / most * height) : 1;
+    const minutesAgo = (counts.length - 1 - i) * step / 60;
+    return `<rect class="${n ? '' : 'base'}" x=${(i * slot).toFixed(1)} y=${(height - tall).toFixed(1)}
+      width=${(slot - 1).toFixed(1)} height=${tall.toFixed(1)}><title>${n} lookups, ${minutesAgo ? minutesAgo + ' min ago' : 'now'}</title></rect>`;
+  }).join('');
+  return `<svg class="bars ${extraClass}" viewBox="0 0 ${width} ${height}" width=${width} height=${height}
+    preserveAspectRatio=none role=img aria-label="Busiest 15 minutes: ${most} lookups">${columns}</svg>`;
+}
+
+let activity = { step: 900, devices: [] };
+let activityLoaded = 0;
+const countsFor = ip => (activity.devices.find(d => d.ip === ip) || {}).n;
+async function loadActivity() {
+  if (!$('t-devices').classList.contains('on') || Date.now() - activityLoaded < ACTIVITY_REFRESH_MS) return;
+  activity = await (await fetch('/activity.json')).json();
+  activityLoaded = Date.now();
+}
+
 let historyLoaded = 0;
 // /history.json: {step, age, points: [[temperature x10, blocked, allowed], ...]}
 async function loadGraphs() {
@@ -186,6 +219,30 @@ async function loadGraphs() {
 }
 
 // ============================== overview ==============================
+function drawMemory() {
+  const kb = Math.round(stats.heap / 1024);
+  $('memory').textContent = kb + ' KB';
+  keepReading(live.memory, kb);
+  drawGraph('memory-chart', live.memory, { min: 0, unit: 'KB free' });
+}
+function signalWord(dbm) {
+  return dbm >= -55 ? ['Excellent', 4] : dbm >= -67 ? ['Good', 3] : dbm >= -75 ? ['Fair', 2] : ['Weak', 1];
+}
+function drawSignal() {
+  const [word, lit] = signalWord(stats.rssi);
+  $('signal-word').textContent = word;
+  $('signal-bars').querySelectorAll('i').forEach((bar, i) => bar.classList.toggle('lit', i < lit));
+  $('signal-dbm').textContent = stats.rssi + ' dBm.';
+  keepReading(live.signal, stats.rssi);
+  drawGraph('signal-chart', live.signal, { min: -90, max: -30, unit: 'dBm' });
+}
+function drawLoad() {
+  $('device-count').textContent = `${stats.clients.length} of ${stats.maxDevices}`;
+  $('device-meter').style.width = 100 * stats.clients.length / stats.maxDevices + '%';
+  $('peak-waiting').textContent = `${stats.peakWaiting} of ${stats.maxWaiting}`;
+  $('peak-meter').style.width = 100 * stats.peakWaiting / stats.maxWaiting + '%';
+}
+
 function drawOverview() {
   const on = stats.blocking !== false;
   $('blockstate').dataset.on = on ? '1' : '0';
@@ -203,12 +260,12 @@ function drawOverview() {
   $('total-blocked').textContent = number(stats.blocked);
   $('total-allowed').textContent = number(stats.allowed);
   $('temperature').textContent = stats.temp + ' °C';
+  drawMemory();
+  drawSignal();
+  drawLoad();
 
   const cards = [
     ['Blocklist domains', number(stats.domains)],
-    ['Devices', stats.clients.length],
-    ['WiFi', stats.rssi + ' dBm'],
-    ['Free RAM', Math.round(stats.heap / 1024) + ' KB'],
     ['Uptime', stats.uptime],
     ['Started', dateText(Date.now() / 1000 - stats.up)],
   ];
@@ -242,6 +299,7 @@ function drawDevices() {
       <td>${c.mac}</td>
       <td class=b>${number(c.blocked)}</td>
       <td class=a>${number(c.allowed)}</td>
+      <td>${countsFor(c.ip) ? bars(countsFor(c.ip), activity.step, 96, 26) : ''}</td>
       <td class=end>
         <a class=btn href="#devices/${c.ip}">Activity</a>
         <button class=ban data-u="/ban?ip=${c.ip}">${c.banned ? 'Unban' : 'Ban'}</button>
@@ -276,6 +334,10 @@ async function drawActivity() {
   const lookups = await (await fetch('/queries.json')).json();
   const device = stats.clients.find(c => c.ip === ip) || {};
   $('device-title').textContent = device.name ? `${device.name} (${ip})` : ip;
+
+  const counts = countsFor(ip);
+  if (!$('device-chart').matches(':hover'))
+    $('device-chart').innerHTML = counts ? bars(counts, activity.step, 600, 90, 'wide') : '<div class=mut>No lookups yet.</div>';
 
   const wanted = $('result-filter').value;
   showRows('activity-table', lookups
@@ -343,12 +405,12 @@ function whenText(r) {
   if (r.until) parts.push('until ' + dateText(r.until));
   return parts.join(', ') || 'always';
 }
-const ruleState = r => r.on ? 'on' : r.until && r.until * 1000 < Date.now() ? 'ended' : 'waiting';
+const ruleState = r => r.on ? 'active now' : r.until && r.until * 1000 < Date.now() ? 'ended' : 'waiting';
 
 function drawRules() {
   showRows('rule-table', stats.rules.map(r =>
     `<tr><td>${esc(ruleName(r))}</td><td>${esc(targetName(r))}</td><td>${esc(whenText(r))}</td>
-     <td class=${r.on ? 'b' : 'mut'}>${ruleState(r)}</td>
+     <td><span class="badge ${r.on ? 'live' : ''}">${ruleState(r)}</span></td>
      <td class=end>${actionButton('/rule?del=' + r.id, 'remove')}</td></tr>`), 'no rules yet');
 
   const filterSwitch = (group, flag, label) =>
@@ -368,6 +430,7 @@ function drawRules() {
     target.dataset.html = options;
     target.innerHTML = options;
     if (chosen) target.value = chosen;
+    describeRule();
   }
 
   // A board that does not know the time takes it from this browser.
@@ -388,46 +451,79 @@ $('save-zone').onclick = e => {
   act('/timezone?tz=' + query($('time-zone').value), e.target);
 };
 
-$('rule-week').innerHTML =
-  DAYS.map((day, i) => `<label><input type=checkbox value=${i} ${i > 0 && i < 6 ? 'checked' : ''}>${day}</label>`).join('') +
-  '<input type=time id=rule-start value="08:00" aria-label="Start time">to<input type=time id=rule-end value="18:00" aria-label="End time">';
-$('rule-action').onchange = () => $('rule-domain').hidden = Number($('rule-action').value) === BAN;
-$('rule-when').onchange = () => {
-  $('rule-week').hidden = $('rule-when').value !== 'week';
-  $('rule-dates').hidden = $('rule-when').value !== 'dates';
-};
+$('rule-days').innerHTML = DAYS.map((day, i) =>
+  `<label><input type=checkbox value=${i} ${i > 0 && i < 6 ? 'checked' : ''}><span>${day}</span></label>`).join('');
 
 const minutesOf = text => { const [h, m] = text.split(':'); return h * 60 + Number(m); };
 const epochOf = text => text ? Math.floor(new Date(text).getTime() / 1000) : 0;
-// The "when" part of the request, or null if the form is incomplete.
-function whenQuery() {
+// The schedule described by the form, or null while it is incomplete.
+function formSchedule() {
   const when = $('rule-when').value;
-  if (when === 'always') return '';
+  const schedule = { days: 0, start: 0, end: 0, from: 0, until: 0 };
   if (when === 'week') {
-    const days = [...$('rule-week').querySelectorAll(':checked')].reduce((sum, box) => sum | 1 << box.value, 0);
-    const start = $('rule-start').value, end = $('rule-end').value;
-    return days && start && end ? `&days=${days}&start=${minutesOf(start)}&end=${minutesOf(end)}` : null;
+    schedule.days = [...$('rule-days').querySelectorAll(':checked')].reduce((sum, box) => sum | 1 << box.value, 0);
+    if (!schedule.days || !$('rule-start').value || !$('rule-end').value) return null;
+    schedule.start = minutesOf($('rule-start').value);
+    schedule.end = minutesOf($('rule-end').value);
+  } else if (when === 'dates') {
+    schedule.from = epochOf($('rule-from').value);
+    schedule.until = epochOf($('rule-to').value);
+    if (!schedule.from && !schedule.until) return null;
+  } else if (when !== 'always') {
+    schedule.until = Math.floor(Date.now() / 1000) + Number(when);     // "for 1 week"
   }
-  if (when === 'dates') {
-    const from = $('rule-from').value, to = $('rule-to').value;
-    return from || to ? `&from=${epochOf(from)}&until=${epochOf(to)}` : null;
-  }
-  return '&until=' + (Math.floor(Date.now() / 1000) + Number(when));     // "for 1 week"
+  return schedule;
 }
+function formRule() {
+  const a = Number($('rule-action').value);
+  return { a, d: a === BAN ? '' : $('rule-domain').value.trim(), target: $('rule-target').value, schedule: formSchedule() };
+}
+// Shows the fields that apply and says the rule in words before it is added.
+function describeRule() {
+  const rule = formRule();
+  $('rule-domain-field').hidden = rule.a === BAN;
+  $('rule-week').hidden = $('rule-when').value !== 'week';
+  $('rule-dates').hidden = $('rule-when').value !== 'dates';
+  const who = $('rule-target').selectedOptions[0];
+  $('rule-summary').textContent = !who ? 'First add a group, or wait for a device to appear.'
+    : !rule.schedule ? 'Pick the days and times, or a date.'
+    : `${ruleName({ a: rule.a, d: rule.d || '…' })} for ${who.textContent}, ${whenText(rule.schedule)}.`;
+}
+$('rule-builder').addEventListener('input', describeRule);
+$('rule-builder').addEventListener('change', describeRule);
+
+const PRESETS = {
+  school: { when: 'week', days: [1, 2, 3, 4, 5], start: '08:00', end: '18:00' },
+  bedtime: { when: 'week', days: [0, 1, 2, 3, 4, 5, 6], start: '21:00', end: '07:00' },
+  hour: { when: '3600' },
+};
+// A preset only fills the form; nothing is added until "Add rule".
+document.querySelectorAll('[data-preset]').forEach(button => button.onclick = () => {
+  const preset = PRESETS[button.dataset.preset];
+  $('rule-action').value = BAN;
+  $('rule-when').value = preset.when;
+  if (preset.days) {
+    $('rule-days').querySelectorAll('input').forEach(box => box.checked = preset.days.includes(Number(box.value)));
+    $('rule-start').value = preset.start;
+    $('rule-end').value = preset.end;
+  }
+  describeRule();
+});
+
 onClick('filter-table', box => {
   if (box.dataset.filter) act(`/filter?g=${box.dataset.filter}&f=${box.dataset.value}`, box);
 });
 
 $('add-rule').onclick = e => {
-  const action = Number($('rule-action').value);
-  const domain = action === BAN ? '' : $('rule-domain').value.trim();
-  const target = $('rule-target').value;
-  const when = whenQuery();
-  if (!target) return alert('No device or group yet.');
-  if (action !== BAN && !domain) return alert('Enter a domain.');
-  if (when === null) return alert('Pick the days and times, or a date.');
-  act(ruleUrl(action, domain, target) + when, e.target);
+  const rule = formRule();
+  if (!rule.target) return alert('No device or group yet.');
+  if (rule.a !== BAN && !rule.d) return alert('Enter a domain.');
+  if (!rule.schedule) return alert('Pick the days and times, or a date.');
+  const when = Object.entries(rule.schedule).filter(([, value]) => value)
+    .map(([key, value]) => `&${key}=${value}`).join('');
+  act(ruleUrl(rule.a, rule.d, rule.target) + when, e.target);
   $('rule-domain').value = '';
+  describeRule();
 };
 
 // ============================== settings ==============================
@@ -523,11 +619,14 @@ function showTab() {
   pages['activity-table'] = 0;
   $('activity-table').tBodies[0].innerHTML = '';
   $('device-title').textContent = '';
+  $('device-chart').innerHTML = '';
+  activityLoaded = 0;
 }
 
 async function load() {
   stats = await (await fetch('/stats.json')).json();
   $('host').textContent = stats.ip;
+  await loadActivity();
   drawOverview();
   drawDevices();
   drawDomains();

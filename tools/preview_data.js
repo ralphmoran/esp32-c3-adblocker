@@ -2,7 +2,7 @@
 const sample = {
   '/stats.json': {
     ip: '192.168.1.60', blocked: 1240, allowed: 4310, domains: 251177, rssi: -50, temp: 41.5, heap: 64000,
-    uptime: '1d 2h 5m', up: 93900, dns: '9.9.9.9', dnsSource: 'built-in', blocking: true,
+    uptime: '1d 2h 5m', up: 93900, dns: '9.9.9.9', dnsSource: 'built-in', blocking: true, maxDevices: 96, peakWaiting: 11, maxWaiting: 64,
     clock: 'Tue 09:15', clockSet: true, tz: 'PST8PDT,M3.2.0,M11.1.0',
     clients: [
       { ip: '192.168.1.20', name: 'Kid iPad', mac: '02:00:00:00:00:01', blocked: 320, allowed: 900, banned: false, group: 1, ruled: true },
@@ -14,6 +14,11 @@ const sample = {
     recent: [{ d: 'tracker.example.net', ip: '192.168.1.20', b: 1, n: 3, ago: 12 }],
   },
   '/queries.json': [{ d: 'video.example.com', ip: '192.168.1.20', b: 0, n: 2, ago: 40 }],
+  '/activity.json': {
+    step: 900,
+    devices: ['192.168.1.20', '192.168.1.21'].map((ip, d) =>
+      ({ ip, n: Array.from({ length: 24 }, (_, i) => Math.max(0, Math.round(40 * Math.sin(i / 3 + d * 2) + 25))) })),
+  },
   '/history.json': {
     step: 300, age: 20,
     points: Array.from({ length: 288 }, (_, i) =>

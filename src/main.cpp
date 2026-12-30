@@ -90,7 +90,9 @@ static uint8_t rangeBuf[MAX_RANGE * HASH_BYTES];
 #ifndef MAX_CUSTOM
 #define MAX_CUSTOM 200
 #endif
-struct Dev { uint32_t ip; uint8_t mac[6]; uint32_t blocked, allowed, lastSeen; };
+static const uint32_t ACTIVITY_STEP_S = 900;
+static const int ACTIVITY_LEN = 24;   // 6 hours of 15-minute counts per device
+struct Dev { uint32_t ip; uint8_t mac[6]; uint32_t blocked, allowed, lastSeen; Buckets<ACTIVITY_LEN> activity; };
 Dev clients[MAX_CLIENTS]; int numClients = 0;
 
 struct DomainSet {           // user-managed domains, persisted one per line
@@ -453,7 +455,7 @@ static Dev* getClient(uint32_t ip) {          // never fails: a full table forge
   }
   if (numClients < MAX_CLIENTS) slot = numClients++;
   Dev* c = &clients[slot];
-  c->ip = ip; c->blocked = c->allowed = 0; c->lastSeen = now;
+  c->ip = ip; c->blocked = c->allowed = 0; c->lastSeen = now; c->activity = {};
   getMac(ip, c->mac); return c;
 }
 
@@ -532,6 +534,7 @@ static const int MAX_QUERY = 512;        // queries are tiny; anything longer is
 #define MAX_PENDING 64         // lookups awaiting the resolver
 #endif
 static PendingTable<MAX_PENDING> pending;
+static int peakWaiting = 0;            // the busiest moment since restart
 
 // One datagram from either side: a client's query, or (upstream) the resolver's reply.
 struct Packet { IPAddress from; uint16_t port; bool upstream; };
@@ -619,6 +622,8 @@ static void forwardUpstream(int qlen, int qend, const IPAddress& cip, uint16_t c
   const uint16_t cid = (uint16_t)((buf[0] << 8) | buf[1]);
   pending.add(wid, cid, (uint32_t)cip, cport, buf + 12, qend - 12, millis());
   buf[0] = wid >> 8; buf[1] = wid & 0xFF;
+  const int waiting = pending.waiting(millis());
+  if (waiting > peakWaiting) peakWaiting = waiting;
   sendUpstream(upstream, qlen);
 }
 static void learnSafeAddress(const PendingQuery& q, int n);
@@ -693,6 +698,7 @@ static void answerQuery(const Packet& p, int qlen) {
     if (listed) recentBlocked.add(domain, (uint32_t)cip, true, millis());
     if (blocked) { totalBlocked++; c->blocked++; }
     else         { totalAllowed++; c->allowed++; }
+    c->activity.count();
     upstream = upstreamDns;
     // Group filters. They stay on while paused; an Allow rule skips the family resolver.
     const uint8_t filter = blocked ? 0 : filters.get(policy.groupOf(c->mac));
@@ -874,6 +880,29 @@ static void handleHistory() {                  // /history.json, oldest sample f
   out.add("]}");
   out.end();
 }
+static bool activityItem(int i, String& s) {
+  if (i >= numClients) return false;
+  s = "{\"ip\":\"" + IPAddress(clients[i].ip).toString() + "\",\"n\":[";
+  for (int b = 0; b < ACTIVITY_LEN; b++) { if (b) s += ','; s += clients[i].activity.n[b]; }
+  s += "]}";
+  return true;
+}
+static void handleActivity() {                 // /activity.json: lookups per device over time
+  if (!requireLogin()) return;
+  const String head = String("{\"step\":") + ACTIVITY_STEP_S + ",\"devices\":[";
+  Chunked out;
+  out.begin(head.c_str());
+  out.array(activityItem);
+  out.add("]}");
+  out.end();
+}
+static void shiftActivity() {                  // called from loop()
+  static uint32_t shiftedAtMs = 0;
+  if (millis() - shiftedAtMs < ACTIVITY_STEP_S * 1000UL) return;
+  shiftedAtMs = millis();
+  StateGuard g;
+  for (int i = 0; i < numClients; i++) clients[i].activity.shift();
+}
 // Called from loop(): records what happened since the previous sample.
 static void sampleHistory() {
   static uint32_t lastBlocked = 0, lastAllowed = 0;
@@ -893,7 +922,7 @@ static void handleStats() {
     StateGuard g;
     head = "{\"ip\":\"" + WiFi.localIP().toString() + "\",\"blocked\":" + totalBlocked + ",\"allowed\":" + totalAllowed +
            ",\"domains\":" + numHashes + ",\"rssi\":" + WiFi.RSSI() + ",\"temp\":" + String(temperatureRead(), 1) +
-           ",\"heap\":" + ESP.getFreeHeap() + ",\"uptime\":\"" + ut + "\",\"up\":" + up +
+           ",\"heap\":" + ESP.getFreeHeap() + ",\"maxDevices\":" + MAX_CLIENTS + ",\"peakWaiting\":" + peakWaiting + ",\"maxWaiting\":" + MAX_PENDING + ",\"uptime\":\"" + ut + "\",\"up\":" + up +
            ",\"dns\":\"" + upstreamDns.toString() + "\",\"dnsSource\":\"" + upstreamSource + "\"" +
            ",\"upurl\":\"" + jesc(updateUrl) + "\",\"upiv\":" + updateIntervalH + ",\"upstat\":\"" + jesc(updateStatus) + "\"" +
            ",\"blocking\":" + (blockingOn ? "true" : "false") +
@@ -1454,6 +1483,7 @@ void setup() {
   web.on("/stats.json", handleStats);
   web.on("/queries.json", handleQueries);
   web.on("/history.json", handleHistory);
+  web.on("/activity.json", handleActivity);
   web.on("/ban", handleBan);
   web.on("/group", handleGroup);
   web.on("/filter", handleFilter);
@@ -1520,6 +1550,7 @@ void setup() {
 void loop() {
   pollResetButton();
   sampleHistory();
+  shiftActivity();
   if (updatesAllowed() && hasAdminPassword() && !lockouts.isLocked(OTA_CLIENT, millis())) ArduinoOTA.handle();
   web.handleClient();
 #if defined(ESP8266)

@@ -58,6 +58,30 @@
       <div class=mut>Inside the chip, not the room. Last 24 hours.</div>
       <div class=chart id=temperature-chart></div>
     </div>
+
+    <div class=panel>
+      <h2>Free memory</h2>
+      <div class=hero id=memory>&mdash;</div>
+      <div class=mut>Live, while this page is open. Lower means busier.</div>
+      <div class=chart id=memory-chart></div>
+    </div>
+
+    <div class=panel>
+      <h2>WiFi signal</h2>
+      <div class=hero><span id=signal-word>&mdash;</span> <span class=signal id=signal-bars><i></i><i></i><i></i><i></i></span></div>
+      <div class=mut><span id=signal-dbm></span> Above -67 dBm is good. Live.</div>
+      <div class=chart id=signal-chart></div>
+    </div>
+
+    <div class=panel>
+      <h2>Devices</h2>
+      <div class=hero id=device-count>&mdash;</div>
+      <div class=meter><i id=device-meter class=series-fill></i></div>
+      <div class=mut>Listed devices. Beyond the limit, the quietest is forgotten; it is still served.</div>
+      <div>Busiest moment: <b id=peak-waiting>0</b> lookups waiting</div>
+      <div class=meter><i id=peak-meter class=series-fill></i></div>
+      <div class=mut>Near the limit means lookups may be dropped and retried.</div>
+    </div>
   </div>
 
   <div class=cards id=system-cards></div>
@@ -85,7 +109,7 @@
     <h2>Devices</h2>
     <div class=mut>Open a device to see what it looked up.</div>
     <div class=tw><table id=device-table>
-      <thead><tr><th>Device</th><th>Group</th><th>MAC</th><th>Blocked</th><th>Allowed</th><th></th></tr></thead>
+      <thead><tr><th>Device</th><th>Group</th><th>MAC</th><th>Blocked</th><th>Allowed</th><th>Last 6 hours</th><th></th></tr></thead>
       <tbody></tbody>
     </table></div>
   </div>
@@ -93,6 +117,10 @@
   <div id=device-detail hidden>
     <p><a href=#devices>&larr; All devices</a></p>
     <h2 id=device-title></h2>
+    <div class=panel>
+      <div class=mut>Lookups every 15 minutes, last 6 hours.</div>
+      <div id=device-chart></div>
+    </div>
     <div class=mut>Recent domain names only, cleared on reboot. Allow and Block apply to every device; "here" means only this one.</div>
     <div class=row>
       <select id=result-filter aria-label=Result>
@@ -131,34 +159,60 @@
 
 <!-- ============================= RULES ============================== -->
 <section id=t-rules>
-  <h2>Add a rule</h2>
-  <div class=mut>A ban beats a block, which beats an allow. Rules stay on while blocking is paused.</div>
-  <div class=row>
-    <select id=rule-action aria-label=What>
-      <option value=0>Ban all internet</option>
-      <option value=1>Block a domain</option>
-      <option value=2>Allow a domain</option>
-    </select>
-    <input id=rule-domain placeholder="video.example.com" aria-label=Domain hidden>
-    for
-    <select id=rule-target aria-label="Group or device"></select>
-  </div>
-  <!-- one line per control group, without the row wrapper -->
-    <select id=rule-when aria-label=When>
-      <option value=always>always</option>
-      <option value=3600>for 1 hour</option>
-      <option value=86400>for 1 day</option>
-      <option value=604800>for 1 week</option>
-      <option value=2592000>for 30 days</option>
-      <option value=week>weekly hours</option>
-      <option value=dates>between dates</option>
-    </select>
-    <span class="row days" id=rule-week hidden></span>
-    <span class=row id=rule-dates hidden>
-      from <input type=datetime-local id=rule-from aria-label=From>
-      to <input type=datetime-local id=rule-to aria-label=To>
-    </span>
+  <div class=panel id=rule-builder>
+    <h2>Add a rule</h2>
+    <p>A ban beats a block, which beats an allow. Rules stay on while blocking is paused.</p>
+    <div class=row>
+      <span class=mut>Quick start:</span>
+      <button data-preset=school>School hours</button>
+      <button data-preset=bedtime>Bedtime</button>
+      <button data-preset=hour>Ban for 1 hour</button>
+    </div>
+
+    <div class=fields>
+      <label>1. What
+        <select id=rule-action>
+          <option value=0>Ban all internet</option>
+          <option value=1>Block a domain</option>
+          <option value=2>Allow a domain</option>
+        </select>
+      </label>
+      <label id=rule-domain-field hidden>Which domain
+        <input id=rule-domain placeholder="video.example.com">
+      </label>
+      <label>2. Who
+        <select id=rule-target></select>
+      </label>
+      <label>3. When
+        <select id=rule-when>
+          <option value=always>always</option>
+          <option value=3600>for 1 hour</option>
+          <option value=86400>for 1 day</option>
+          <option value=604800>for 1 week</option>
+          <option value=2592000>for 30 days</option>
+          <option value=week>weekly hours</option>
+          <option value=dates>between dates</option>
+        </select>
+      </label>
+    </div>
+
+    <div id=rule-week hidden>
+      <div class=chips id=rule-days></div>
+      <div class=fields>
+        <label>From <input type=time id=rule-start value="08:00"></label>
+        <label>To <input type=time id=rule-end value="18:00"></label>
+      </div>
+    </div>
+    <div class=fields id=rule-dates hidden>
+      <label>Starts <input type=datetime-local id=rule-from></label>
+      <label>Ends <input type=datetime-local id=rule-to></label>
+    </div>
+
+    <div class=summary id=rule-summary aria-live=polite></div>
     <button class=go id=add-rule>Add rule</button>
+  </div>
+
+  <h2>Your rules</h2>
   <div class=tw><table id=rule-table>
     <thead><tr><th>Rule</th><th>Who</th><th>When</th><th>Now</th><th></th></tr></thead>
     <tbody></tbody>

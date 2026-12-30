@@ -94,10 +94,16 @@ section.on { display: block; }
 .signal i:nth-child(1) { height: 25%; } .signal i:nth-child(2) { height: 50%; }
 .signal i:nth-child(3) { height: 75%; } .signal i:nth-child(4) { height: 100%; }
 .signal i.lit { background: var(--series); }
-.bars { display: block; fill: var(--series); }
+.bars { display: block; }
+.bars .column { fill: var(--series); }
 .bars .base { fill: var(--line); }
 .axis { display: block; width: 100%; height: auto; }
-.axis rect { fill: var(--series); }
+.axis .column { fill: var(--series); }
+.hit { fill: transparent; }
+.axis g:hover .column, .bars g:hover .column { opacity: .6; }
+.axis .base { fill: var(--line); }
+.axis .hit { fill: transparent; }
+.axis .readout { min-height: 18px; }
 
 /* ---------- tables ---------- */
 .tw { overflow-x: auto; margin-bottom: 14px; }

@@ -194,30 +194,48 @@ function pie(id, part, whole) {
     style="background:conic-gradient(var(--series) ${percent}%, var(--line) 0)"></div>`;
 }
 
-// One column per hour; each names its count on hover.
+// The clock hour a column covers, e.g. "Tue 3 PM – 4 PM". `ago` is 0 for this hour.
+function hourText(ago) {
+  const start = new Date();
+  start.setMinutes(0, 0, 0);
+  start.setHours(start.getHours() - ago);
+  const hour = date => date.toLocaleTimeString([], { hour: 'numeric' });
+  const day = start.toLocaleDateString([], { weekday: 'short' });
+  return `${day} ${hour(start)} – ${ago ? hour(new Date(start.getTime() + 3600000)) : 'now'}`;
+}
+const columnText = (n, ago) => `${hourText(ago)}: ${n} lookups`;
+
+// One column per hour. The invisible full-height box makes short columns easy to point at.
 function columns(counts, most, width, height) {
   const slot = width / counts.length;
   return counts.map((n, i) => {
     const tall = n ? Math.max(2, n / most * height) : 1;
-    const ago = counts.length - 1 - i;
-    return `<rect class="${n ? '' : 'base'}" x=${(i * slot).toFixed(1)} y=${(height - tall).toFixed(1)}
-      width=${(slot - 1).toFixed(1)} height=${tall.toFixed(1)}><title>${n} lookups, ${ago ? ago + ' h ago' : 'this hour'}</title></rect>`;
+    const x = (i * slot).toFixed(1), wide = (slot - 1).toFixed(1);
+    return `<g data-text="${columnText(n, counts.length - 1 - i)}"><title>${columnText(n, counts.length - 1 - i)}</title>
+      <rect class=hit x=${x} y=0 width=${slot.toFixed(1)} height=${height} />
+      <rect class="${n ? 'column' : 'base'}" x=${x} y=${(height - tall).toFixed(1)} width=${wide} height=${tall.toFixed(1)} /></g>`;
   }).join('');
 }
 // Every device is drawn against the same number: the busiest hour of any of them.
 const busiestHour = () => Math.max(1, ...activity.devices.flatMap(d => d.n));
 const smallColumns = counts => `<svg class=bars viewBox="0 0 120 26" width=120 height=26 role=img
   aria-label="Up to ${Math.max(...counts)} lookups an hour">${columns(counts, busiestHour(), 120, 26)}</svg>`;
-// The device page's chart, with a scale up its side and time along the bottom.
+// The device page's chart: a scale up the side, clock hours along the bottom.
 function bigColumns(counts) {
   const most = Math.max(4, ...counts);
   const lines = [most, Math.round(most / 2), 0].map(v => {
     const y = 8 + 120 * (1 - v / most);
     return `<line x1=34 x2=600 y1=${y} y2=${y} /><text x=28 y=${y + 4} text-anchor=end>${v}</text>`;
   }).join('');
+  const slot = 566 / counts.length;
+  const hours = counts.map((_, i) => {
+    if ((counts.length - 1 - i) % 4) return '';               // label every fourth column
+    const time = new Date(Date.now() - (counts.length - 1 - i) * 3600000);
+    return `<text x=${(34 + slot * (i + .5)).toFixed(1)} y=143 text-anchor=middle>${time.toLocaleTimeString([], { hour: 'numeric' })}</text>`;
+  }).join('');
   return `<svg class=axis viewBox="0 0 600 146" role=img aria-label="Busiest hour: ${Math.max(...counts)} lookups">
-    ${lines}<g transform="translate(34 8)">${columns(counts, most, 566, 120)}</g>
-    <text x=34 y=143>${counts.length} h ago</text><text x=600 y=143 text-anchor=end>now</text></svg>`;
+    ${lines}<g transform="translate(34 8)">${columns(counts, most, 566, 120)}</g>${hours}</svg>
+    <div class="mut readout">Point at a column to see its hour.</div>`;
 }
 
 let activity = { devices: [] };
@@ -251,10 +269,22 @@ function drawMemory() {
   gauge('memory-gauge', (total - free) / total, band, free + ' KB', 'free, ' + word);
   $('memory-note').textContent = `${total - free} of ${total} KB in use. Lowest free since restart: ${Math.round(stats.minHeap / 1024)} KB.`;
 }
+// Celsius or Fahrenheit, remembered by this browser. The bands are set in Celsius.
+let fahrenheit = localStorage.getItem('unit') === 'F';
+const degrees = celsius => fahrenheit ? Math.round((celsius * 9 / 5 + 32) * 10) / 10 : celsius;
+const degreeUnit = () => fahrenheit ? '°F' : '°C';
+$('unit-button').onclick = () => {
+  fahrenheit = !fahrenheit;
+  localStorage.setItem('unit', fahrenheit ? 'F' : 'C');
+  drawTemperature();
+};
+
 function drawTemperature() {
   const t = stats.temp;
   const [band, word] = t < 60 ? ['good', 'normal'] : t < 75 ? ['warm', 'warm'] : ['hot', 'too hot'];
-  gauge('temperature-gauge', t / 100, band, t + ' °C', word);
+  gauge('temperature-gauge', t / 100, band, `${degrees(t)} ${degreeUnit()}`, word);
+  $('unit-button').textContent = fahrenheit ? 'Show °C' : 'Show °F';
+  $('temperature-note').textContent = `Inside the chip, not the room. Green below ${degrees(60)}, red from ${degrees(75)} ${degreeUnit()}.`;
 }
 function signalWord(dbm) {
   return dbm >= -55 ? ['Excellent', 4] : dbm >= -67 ? ['Good', 3] : dbm >= -75 ? ['Fair', 2] : ['Weak', 1];
@@ -378,6 +408,11 @@ async function drawActivity() {
     .map(e => `<tr><td>${esc(e.d)}</td><td class=${e.b ? 'b' : 'a'}>${e.b ? 'Blocked' : 'Allowed'}</td>
       <td>${e.n}</td><td>${ago(e.ago)}</td><td class=end>${lookupActions(e, device)}</td></tr>`), 'no recent lookups');
 }
+$('device-chart').addEventListener('pointermove', e => {
+  const column = e.target.closest('g[data-text]');
+  if (column) $('device-chart').querySelector('.readout').textContent = column.dataset.text;
+});
+
 $('result-filter').onchange = () => { pages['activity-table'] = 0; load(); };
 
 $('add-group').onclick = e => {

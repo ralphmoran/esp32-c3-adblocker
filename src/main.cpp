@@ -897,9 +897,15 @@ static void handleActivity() {                 // /activity.json: lookups per de
   out.end();
 }
 static void shiftActivity() {                  // called from loop()
-  static uint32_t shiftedAtMs = 0;
-  if (millis() - shiftedAtMs < ACTIVITY_STEP_S * 1000UL) return;
-  shiftedAtMs = millis();
+  // Columns follow clock hours once the time is known, hours since start until then.
+  static uint32_t hour = 0;
+  static bool byClock = false;
+  const time_t t = time(nullptr);
+  const bool set = t > 1700000000;
+  const uint32_t now = (set ? (uint32_t)t : millis() / 1000) / ACTIVITY_STEP_S;
+  if (set != byClock) { byClock = set; hour = now; }   // the time just arrived: keep the counts
+  if (now == hour) return;
+  hour = now;
   StateGuard g;
   for (int i = 0; i < numClients; i++) clients[i].activity.shift();
 }

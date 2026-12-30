@@ -519,6 +519,12 @@ static int buildAnswer(int qend, uint16_t qtype, uint32_t ip = 0) {
   memcpy(buf + qend, ans, sizeof(ans)); memcpy(buf + qend + sizeof(ans) - 4, &ip, 4);
   return qend + sizeof(ans);
 }
+// SERVFAIL: the device asks again shortly.
+static int buildFailure(int qend) {
+  buildAnswer(qend, 0);              // no records
+  buf[3] = 0x82;
+  return qend;
+}
 // Forwarding never waits: the query is remembered and its reply relayed when it arrives.
 static const int MAX_UDP_REPLY = 1460;   // longer replies are cut, and flagged as truncated
 static const int MAX_QUERY = 512;        // queries are tiny; anything longer is dropped
@@ -637,7 +643,7 @@ static void refreshSafeAddresses() {
     if (!filters.any(FILTER_SAFE_SEARCH)) return;
     bool known = true;
     for (int i = 0; i < SAFE_COUNT; i++) known &= safeAddress[i] || SAFE_TARGETS[i].fallback;
-    if (lastMs && millis() - lastMs < (known ? 3600000UL : 60000UL)) return;
+    if (lastMs && millis() - lastMs < (known ? 3600000UL : 10000UL)) return;
     upstream = upstreamDns;
   }
   lastMs = millis() | 1;
@@ -673,6 +679,7 @@ static void answerQuery(const Packet& p, int qlen) {
   size_t dl = parseQuery(buf, qlen, domain, &qtype, &qend);
   bool blocked; IPAddress upstream;
   uint32_t safeIp = 0;
+  bool safePending = false;           // restricted, but its address is not known yet
   {
     StateGuard g;
     Dev* c = getClient((uint32_t)cip);
@@ -691,12 +698,16 @@ static void answerQuery(const Packet& p, int qlen) {
     const uint8_t filter = blocked ? 0 : filters.get(policy.groupOf(c->mac));
     if (filter & FILTER_SAFE_SEARCH && (qtype == 1 || qtype == 28 || qtype == 65)) {   // A, AAAA, HTTPS
       const int t = safeTarget(domain);
-      if (t >= 0) safeIp = safeAddress[t] ? safeAddress[t] : SAFE_TARGETS[t].fallback;
+      if (t >= 0) {
+        safeIp = safeAddress[t] ? safeAddress[t] : SAFE_TARGETS[t].fallback;
+        safePending = !safeIp;
+      }
     }
     if (filter & FILTER_FAMILY && rule != Verdict::Allowed) upstream = FAMILY_DNS;
   }
   if (blocked) reply(cip, cport, buildAnswer(qend, qtype));
   else if (safeIp) reply(cip, cport, buildAnswer(qend, qtype, safeIp));
+  else if (safePending) reply(cip, cport, buildFailure(qend));   // never the unrestricted address
   else forwardUpstream(qlen, qend, cip, cport, upstream);
 }
 // Drain a whole burst per call (capped) instead of one datagram per call.

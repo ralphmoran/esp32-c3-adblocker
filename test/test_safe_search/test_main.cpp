@@ -11,6 +11,10 @@ static void test_only_search_and_youtube_hosts_are_redirected() {
   TEST_ASSERT_EQUAL_INT(SAFE_YOUTUBE, safeTarget("www.youtube.com"));
   TEST_ASSERT_EQUAL_INT(SAFE_BING, safeTarget("www.bing.com"));
   TEST_ASSERT_EQUAL_INT(SAFE_DUCK, safeTarget("duckduckgo.com"));
+  // As the DNS parser hands them over, with "www." removed.
+  TEST_ASSERT_EQUAL_INT(SAFE_YOUTUBE, safeTarget("youtube-nocookie.com"));
+  TEST_ASSERT_EQUAL_INT(SAFE_BING, safeTarget("bing.com"));
+  TEST_ASSERT_EQUAL_INT(SAFE_DUCK, safeTarget("lite.duckduckgo.com"));
   const char* others[] = {"mail.google.com", "google.dev", "google.com.evil.example", "notgoogle.com",
                           "forcesafesearch.google.com", "restrict.youtube.com", "i.ytimg.com", ""};
   for (const char* h : others) TEST_ASSERT_EQUAL_INT(-1, safeTarget(h));

@@ -20,9 +20,8 @@ inline bool oneOf(const char* host, const char* const* list, int n) {
   for (int i = 0; i < n; i++) if (!strcmp(host, list[i])) return true;
   return false;
 }
-// google.com, google.de, google.co.uk, google.com.mx, with or without www.
+// google.com, google.de, google.co.uk, google.com.mx
 inline bool isGoogleSearch(const char* host) {
-  if (!strncmp(host, "www.", 4)) host += 4;
   if (strncmp(host, "google.", 7)) return false;
   const char* tld = host + 7;
   if (!strcmp(tld, "com")) return true;
@@ -30,15 +29,17 @@ inline bool isGoogleSearch(const char* host) {
   else if (!strncmp(tld, "com.", 4)) tld += 4;
   return strlen(tld) == 2 && !strchr(tld, '.');
 }
-// Which restricted address a lowercase host should get, or -1.
+// Which restricted address a lowercase host should get, or -1. A leading "www." is
+// ignored, because the DNS parser has already removed it from what it passes in.
 inline int safeTarget(const char* host) {
-  static const char* const youtube[] = {"www.youtube.com", "m.youtube.com", "youtube.com", "youtubei.googleapis.com",
-                                        "youtube.googleapis.com", "www.youtube-nocookie.com"};
-  static const char* const bing[] = {"www.bing.com", "bing.com"};
-  static const char* const duck[] = {"duckduckgo.com", "www.duckduckgo.com"};
-  if (oneOf(host, youtube, 6)) return SAFE_YOUTUBE;
-  if (oneOf(host, bing, 2)) return SAFE_BING;
-  if (oneOf(host, duck, 2)) return SAFE_DUCK;
+  static const char* const youtube[] = {"youtube.com", "m.youtube.com", "youtubei.googleapis.com",
+                                        "youtube.googleapis.com", "youtube-nocookie.com"};
+  static const char* const bing[] = {"bing.com"};
+  static const char* const duck[] = {"duckduckgo.com", "html.duckduckgo.com", "lite.duckduckgo.com", "start.duckduckgo.com"};
+  if (!strncmp(host, "www.", 4)) host += 4;
+  if (oneOf(host, youtube, 5)) return SAFE_YOUTUBE;
+  if (oneOf(host, bing, 1)) return SAFE_BING;
+  if (oneOf(host, duck, 4)) return SAFE_DUCK;
   return isGoogleSearch(host) ? SAFE_GOOGLE : -1;
 }
 

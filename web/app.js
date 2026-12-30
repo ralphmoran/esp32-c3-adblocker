@@ -231,7 +231,8 @@ function bigColumns(counts) {
   const hours = counts.map((_, i) => {
     if ((counts.length - 1 - i) % 4) return '';               // label every fourth column
     const time = new Date(Date.now() - (counts.length - 1 - i) * 3600000);
-    return `<text x=${(34 + slot * (i + .5)).toFixed(1)} y=143 text-anchor=middle>${time.toLocaleTimeString([], { hour: 'numeric' })}</text>`;
+    const last = i === counts.length - 1;                     // keep its label inside the chart
+    return `<text x=${last ? 600 : (34 + slot * (i + .5)).toFixed(1)} y=143 text-anchor=${last ? 'end' : 'middle'}>${time.toLocaleTimeString([], { hour: 'numeric' })}</text>`;
   }).join('');
   return `<svg class=axis viewBox="0 0 600 146" role=img aria-label="Busiest hour: ${Math.max(...counts)} lookups">
     ${lines}<g transform="translate(34 8)">${columns(counts, most, 566, 120)}</g>${hours}</svg>

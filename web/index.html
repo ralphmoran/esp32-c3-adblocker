@@ -54,16 +54,15 @@
 
     <div class=panel>
       <h2>Board temperature</h2>
-      <div class=hero id=temperature>&mdash;</div>
-      <div class=mut>Inside the chip, not the room. Last 24 hours.</div>
-      <div class=chart id=temperature-chart></div>
+      <div id=temperature-gauge></div>
+      <div class=mut>Inside the chip, not the room. Green below 60, red from 75 °C.</div>
     </div>
 
     <div class=panel>
-      <h2>Free memory</h2>
-      <div class=hero id=memory>&mdash;</div>
-      <div class=mut>Live, while this page is open. Lower means busier.</div>
-      <div class=chart id=memory-chart></div>
+      <h2>Memory</h2>
+      <div id=memory-gauge></div>
+      <div class=mut id=memory-note></div>
+      <div class=mut>Buffers are reserved at start, so this barely moves.</div>
     </div>
 
     <div class=panel>
@@ -75,12 +74,12 @@
 
     <div class=panel>
       <h2>Devices</h2>
-      <div class=hero id=device-count>&mdash;</div>
-      <div class=meter><i id=device-meter class=series-fill></i></div>
-      <div class=mut>Listed devices. Beyond the limit, the quietest is forgotten; it is still served.</div>
-      <div>Busiest moment: <b id=peak-waiting>0</b> lookups waiting</div>
-      <div class=meter><i id=peak-meter class=series-fill></i></div>
-      <div class=mut>Near the limit means lookups may be dropped and retried.</div>
+      <div class=pies>
+        <figure><div id=device-pie></div><figcaption>Devices listed<br><b id=device-count></b></figcaption></figure>
+        <figure><div id=peak-pie></div><figcaption>Busiest moment<br><b id=peak-waiting></b></figcaption></figure>
+      </div>
+      <div class=mut>Past the device limit, the quietest is unlisted but still served.
+        A full "busiest moment" means lookups may be dropped and retried.</div>
     </div>
   </div>
 
@@ -107,9 +106,10 @@
     <div class=tw><table id=group-table><tbody></tbody></table></div>
 
     <h2>Devices</h2>
-    <div class=mut>Open a device to see what it looked up.</div>
+    <div class=mut>Open a device to see what it looked up.
+      Columns are lookups per minute, on one shared scale: <span id=activity-scale></span></div>
     <div class=tw><table id=device-table>
-      <thead><tr><th>Device</th><th>Group</th><th>MAC</th><th>Blocked</th><th>Allowed</th><th>Last 6 hours</th><th></th></tr></thead>
+      <thead><tr><th>Device</th><th>Group</th><th>MAC</th><th>Blocked</th><th>Allowed</th><th>Last 30 minutes</th><th></th></tr></thead>
       <tbody></tbody>
     </table></div>
   </div>
@@ -118,7 +118,7 @@
     <p><a href=#devices>&larr; All devices</a></p>
     <h2 id=device-title></h2>
     <div class=panel>
-      <div class=mut>Lookups every 15 minutes, last 6 hours.</div>
+      <div class=mut>Lookups per minute, last 30 minutes. Point at a column.</div>
       <div id=device-chart></div>
     </div>
     <div class=mut>Recent domain names only, cleared on reboot. Allow and Block apply to every device; "here" means only this one.</div>

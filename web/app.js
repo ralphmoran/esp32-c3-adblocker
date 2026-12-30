@@ -3,8 +3,8 @@
 
 // ============================== settings ==============================
 const REFRESH_MS = 3000;
-const HISTORY_REFRESH_MS = 60000;
-const ACTIVITY_REFRESH_MS = 15000;
+const HISTORY_REFRESH_MS = 3000;
+const ACTIVITY_REFRESH_MS = 3000; // 15000;
 const LIVE_POINTS = 200;             // 10 minutes of 3-second readings
 const ROWS_PER_PAGE = 10;
 // The board refuses changes without this header, which other websites cannot send.
@@ -126,7 +126,7 @@ function drawGraph(id, points, { min, max, unit }) {
   if (box.matches(':hover')) return;               // do not redraw under the pointer
   const known = points.filter(p => p.value !== null);
   if (known.length < 2) {
-    box.innerHTML = '<div class=mut>Collecting readings&hellip;</div>';
+    box.innerHTML = '<div class=mut>Appears about 10 minutes after the board starts.</div>';
     return;
   }
   const W = 420, H = 130, LEFT = 30, RIGHT = 8, TOP = 8, BOTTOM = 16;
@@ -173,27 +173,54 @@ function drawGraph(id, points, { min, max, unit }) {
 }
 
 // Readings kept by this page only, so they cost the board nothing.
-const live = { memory: [], signal: [] };
+const live = { signal: [] };
 function keepReading(series, value) {
   series.push({ time: Date.now(), value });
   if (series.length > LIVE_POINTS) series.shift();
 }
 
-// Small bar chart of one device's lookups; each bar names its count on hover.
-function bars(counts, step, width, height, extraClass = '') {
-  const most = Math.max(1, ...counts);
-  const slot = width / counts.length;
-  const columns = counts.map((n, i) => {
-    const tall = n ? Math.max(2, n / most * height) : 1;
-    const minutesAgo = (counts.length - 1 - i) * step / 60;
-    return `<rect class="${n ? '' : 'base'}" x=${(i * slot).toFixed(1)} y=${(height - tall).toFixed(1)}
-      width=${(slot - 1).toFixed(1)} height=${tall.toFixed(1)}><title>${n} lookups, ${minutesAgo ? minutesAgo + ' min ago' : 'now'}</title></rect>`;
-  }).join('');
-  return `<svg class="bars ${extraClass}" viewBox="0 0 ${width} ${height}" width=${width} height=${height}
-    preserveAspectRatio=none role=img aria-label="Busiest 15 minutes: ${most} lookups">${columns}</svg>`;
+// Half-circle gauge. share is 0..1; band is good, warm or hot; word says it too.
+function gauge(id, share, band, value, word) {
+  const fill = Math.min(1, Math.max(0, share)) * Math.PI;
+  const x = (100 - 80 * Math.cos(fill)).toFixed(1), y = (100 - 80 * Math.sin(fill)).toFixed(1);
+  $(id).innerHTML = `<svg class=gauge viewBox="0 0 200 124" role=img aria-label="${value}, ${word}">
+    <path class=track d="M20 100A80 80 0 0 1 180 100" />
+    <path class=${band} d="M20 100A80 80 0 0 1 ${x} ${y}" />
+    <text class=value x=100 y=92>${value}</text><text class=word x=100 y=118>${word}</text></svg>`;
+}
+function pie(id, part, whole) {
+  const percent = Math.min(100, 100 * part / (whole || 1));
+  $(id).innerHTML = `<div class=pie role=img aria-label="${part} of ${whole}"
+    style="background:conic-gradient(var(--series) ${percent}%, var(--line) 0)"></div>`;
 }
 
-let activity = { step: 900, devices: [] };
+// One column per minute; each names its count on hover.
+function columns(counts, most, width, height) {
+  const slot = width / counts.length;
+  return counts.map((n, i) => {
+    const tall = n ? Math.max(2, n / most * height) : 1;
+    const ago = counts.length - 1 - i;
+    return `<rect class="${n ? '' : 'base'}" x=${(i * slot).toFixed(1)} y=${(height - tall).toFixed(1)}
+      width=${(slot - 1).toFixed(1)} height=${tall.toFixed(1)}><title>${n} lookups, ${ago ? ago + ' min ago' : 'this minute'}</title></rect>`;
+  }).join('');
+}
+// Every device is drawn against the same number: the busiest minute of any of them.
+const busiestMinute = () => Math.max(1, ...activity.devices.flatMap(d => d.n));
+const smallColumns = counts => `<svg class=bars viewBox="0 0 120 26" width=120 height=26 role=img
+  aria-label="Up to ${Math.max(...counts)} lookups a minute">${columns(counts, busiestMinute(), 120, 26)}</svg>`;
+// The device page's chart, with a scale up its side and time along the bottom.
+function bigColumns(counts) {
+  const most = Math.max(4, ...counts);
+  const lines = [most, Math.round(most / 2), 0].map(v => {
+    const y = 8 + 120 * (1 - v / most);
+    return `<line x1=34 x2=600 y1=${y} y2=${y} /><text x=28 y=${y + 4} text-anchor=end>${v}</text>`;
+  }).join('');
+  return `<svg class=axis viewBox="0 0 600 146" role=img aria-label="Busiest minute: ${Math.max(...counts)} lookups">
+    ${lines}<g transform="translate(34 8)">${columns(counts, most, 566, 120)}</g>
+    <text x=34 y=143>${counts.length} min ago</text><text x=600 y=143 text-anchor=end>now</text></svg>`;
+}
+
+let activity = { devices: [] };
 let activityLoaded = 0;
 const countsFor = ip => (activity.devices.find(d => d.ip === ip) || {}).n;
 async function loadActivity() {
@@ -203,7 +230,7 @@ async function loadActivity() {
 }
 
 let historyLoaded = 0;
-// /history.json: {step, age, points: [[temperature x10, blocked, allowed], ...]}
+// /history.json: {step, age, points: [[blocked, allowed], ...]}
 async function loadGraphs() {
   if (Date.now() - historyLoaded < HISTORY_REFRESH_MS) return;
   const history = await (await fetch('/history.json')).json();
@@ -211,19 +238,23 @@ async function loadGraphs() {
   const newest = Date.now() - history.age * 1000;
   const timeOf = i => newest - (history.points.length - 1 - i) * history.step * 1000;
 
-  drawGraph('temperature-chart', history.points.map((p, i) => ({ time: timeOf(i), value: p[0] / 10 })), { unit: '°C' });
   drawGraph('share-chart', history.points.map((p, i) => ({
     time: timeOf(i),
-    value: p[1] + p[2] ? 100 * p[1] / (p[1] + p[2]) : null,
+    value: p[0] + p[1] ? 100 * p[0] / (p[0] + p[1]) : null,
   })), { min: 0, max: 100, unit: '% blocked' });
 }
 
 // ============================== overview ==============================
 function drawMemory() {
-  const kb = Math.round(stats.heap / 1024);
-  $('memory').textContent = kb + ' KB';
-  keepReading(live.memory, kb);
-  drawGraph('memory-chart', live.memory, { min: 0, unit: 'KB free' });
+  const free = Math.round(stats.heap / 1024), total = Math.round(stats.totalRam / 1024);
+  const [band, word] = free >= 40 ? ['good', 'healthy'] : free >= 20 ? ['warm', 'getting low'] : ['hot', 'low'];
+  gauge('memory-gauge', (total - free) / total, band, free + ' KB', 'free, ' + word);
+  $('memory-note').textContent = `${total - free} of ${total} KB in use. Lowest free since restart: ${Math.round(stats.minHeap / 1024)} KB.`;
+}
+function drawTemperature() {
+  const t = stats.temp;
+  const [band, word] = t < 60 ? ['good', 'normal'] : t < 75 ? ['warm', 'warm'] : ['hot', 'too hot'];
+  gauge('temperature-gauge', t / 100, band, t + ' °C', word);
 }
 function signalWord(dbm) {
   return dbm >= -55 ? ['Excellent', 4] : dbm >= -67 ? ['Good', 3] : dbm >= -75 ? ['Fair', 2] : ['Weak', 1];
@@ -237,10 +268,10 @@ function drawSignal() {
   drawGraph('signal-chart', live.signal, { min: -90, max: -30, unit: 'dBm' });
 }
 function drawLoad() {
+  pie('device-pie', stats.clients.length, stats.maxDevices);
+  pie('peak-pie', stats.peakWaiting, stats.maxWaiting);
   $('device-count').textContent = `${stats.clients.length} of ${stats.maxDevices}`;
-  $('device-meter').style.width = 100 * stats.clients.length / stats.maxDevices + '%';
-  $('peak-waiting').textContent = `${stats.peakWaiting} of ${stats.maxWaiting}`;
-  $('peak-meter').style.width = 100 * stats.peakWaiting / stats.maxWaiting + '%';
+  $('peak-waiting').textContent = `${stats.peakWaiting} of ${stats.maxWaiting} waiting`;
 }
 
 function drawOverview() {
@@ -259,7 +290,7 @@ function drawOverview() {
   $('meter-allowed').style.width = (stats.blocked + stats.allowed ? 100 - share : 0) + '%';
   $('total-blocked').textContent = number(stats.blocked);
   $('total-allowed').textContent = number(stats.allowed);
-  $('temperature').textContent = stats.temp + ' °C';
+  drawTemperature();
   drawMemory();
   drawSignal();
   drawLoad();
@@ -291,6 +322,7 @@ function drawDevices() {
      <td class=end><button data-group=${g.id} data-name="${esc(g.name)}">remove</button></td></tr>`), 'no groups yet');
 
   const busiest = [...stats.clients].sort((a, b) => (b.blocked + b.allowed) - (a.blocked + a.allowed));
+  $('activity-scale').textContent = `full height = ${busiestMinute()} lookups.`;
   showRows('device-table', busiest.map(c => {
     const title = c.name ? `${esc(c.name)}<br><span class=mut>${c.ip}</span>` : c.ip;
     const tag = c.banned ? ' <span class=tag>BANNED</span>' : c.ruled ? ' <span class=tag>BLOCKED BY RULE</span>' : '';
@@ -299,7 +331,7 @@ function drawDevices() {
       <td>${c.mac}</td>
       <td class=b>${number(c.blocked)}</td>
       <td class=a>${number(c.allowed)}</td>
-      <td>${countsFor(c.ip) ? bars(countsFor(c.ip), activity.step, 96, 26) : ''}</td>
+      <td>${countsFor(c.ip) ? smallColumns(countsFor(c.ip)) : ''}</td>
       <td class=end>
         <a class=btn href="#devices/${c.ip}">Activity</a>
         <button class=ban data-u="/ban?ip=${c.ip}">${c.banned ? 'Unban' : 'Ban'}</button>
@@ -337,7 +369,7 @@ async function drawActivity() {
 
   const counts = countsFor(ip);
   if (!$('device-chart').matches(':hover'))
-    $('device-chart').innerHTML = counts ? bars(counts, activity.step, 600, 90, 'wide') : '<div class=mut>No lookups yet.</div>';
+    $('device-chart').innerHTML = counts ? bigColumns(counts) : '<div class=mut>No lookups yet.</div>';
 
   const wanted = $('result-filter').value;
   showRows('activity-table', lookups

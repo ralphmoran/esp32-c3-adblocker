@@ -1,7 +1,7 @@
 // Sample answers for tools/preview_page.py, so the dashboard runs without a board.
 const sample = {
   '/stats.json': {
-    ip: '192.168.1.60', blocked: 1240, allowed: 4310, domains: 251177, rssi: -50, temp: 41.5, heap: 64000,
+    ip: '192.168.1.60', blocked: 1240, allowed: 4310, domains: 251177, rssi: -50, temp: 41.5, heap: 57000, minHeap: 41000, totalRam: 327680,
     uptime: '1d 2h 5m', up: 93900, dns: '9.9.9.9', dnsSource: 'built-in', blocking: true, maxDevices: 96, peakWaiting: 11, maxWaiting: 64,
     clock: 'Tue 09:15', clockSet: true, tz: 'PST8PDT,M3.2.0,M11.1.0',
     clients: [
@@ -15,14 +15,14 @@ const sample = {
   },
   '/queries.json': [{ d: 'video.example.com', ip: '192.168.1.20', b: 0, n: 2, ago: 40 }],
   '/activity.json': {
-    step: 900,
+    step: 60,
     devices: ['192.168.1.20', '192.168.1.21'].map((ip, d) =>
-      ({ ip, n: Array.from({ length: 24 }, (_, i) => Math.max(0, Math.round(40 * Math.sin(i / 3 + d * 2) + 25))) })),
+      ({ ip, n: Array.from({ length: 30 }, (_, i) => Math.max(0, Math.round((d ? 12 : 40) * Math.sin(i / 3 + d * 2) + (d ? 6 : 25)))) })),
   },
   '/history.json': {
     step: 300, age: 20,
     points: Array.from({ length: 288 }, (_, i) =>
-      [400 + Math.round(30 * Math.sin(i / 30)), 20 + Math.round(15 * Math.sin(i / 17) + 15), 80]),
+      [20 + Math.round(15 * Math.sin(i / 17) + 15), 80]),
   },
 };
 window.fetch = async url => {

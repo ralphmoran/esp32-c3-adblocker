@@ -446,7 +446,7 @@ Know these before relying on it.
 ## Done / how it could grow
 
 - ✅ Web dashboard — per-device activity, bans, names, block and allow lists
-- ✅ Graphs: share blocked, temperature, memory, WiFi signal, device activity
+- ✅ Gauges for temperature and memory; graphs for blocking, signal, device activity
 - ✅ Device groups and scheduled ban, block and allow rules
 - ✅ mDNS (`c3adblock.local`) for discovery
 - ✅ OTA — firmware + blocklist update over WiFi, plus scheduled remote blocklist pulls

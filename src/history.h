@@ -4,7 +4,6 @@
 
 // One point of the dashboard graphs: what happened during one interval.
 struct Sample {
-  int16_t temp10;              // chip temperature in tenths of a degree C
   uint16_t blocked, allowed;   // lookups during the interval
 };
 
@@ -12,8 +11,8 @@ struct Sample {
 template <int N>
 class History {
 public:
-  void add(float temperature, uint32_t blocked, uint32_t allowed) {
-    data[next] = Sample{(int16_t)(temperature * 10), clamp(blocked), clamp(allowed)};
+  void add(uint32_t blocked, uint32_t allowed) {
+    data[next] = Sample{clamp(blocked), clamp(allowed)};
     next = (next + 1) % N;
     if (count < N) count++;
   }

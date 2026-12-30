@@ -90,8 +90,8 @@ static uint8_t rangeBuf[MAX_RANGE * HASH_BYTES];
 #ifndef MAX_CUSTOM
 #define MAX_CUSTOM 200
 #endif
-static const uint32_t ACTIVITY_STEP_S = 900;
-static const int ACTIVITY_LEN = 24;   // 6 hours of 15-minute counts per device
+static const uint32_t ACTIVITY_STEP_S = 60;
+static const int ACTIVITY_LEN = 30;   // 30 one-minute counts per device, under 6 KB in all
 struct Dev { uint32_t ip; uint8_t mac[6]; uint32_t blocked, allowed, lastSeen; Buckets<ACTIVITY_LEN> activity; };
 Dev clients[MAX_CLIENTS]; int numClients = 0;
 
@@ -868,7 +868,7 @@ static String clockJson() {                    // call with the state lock held
 static bool historyItem(int i, String& s) {
   if (i >= history.size()) return false;
   const Sample& h = history.at(i);
-  s = String("[") + h.temp10 + "," + h.blocked + "," + h.allowed + "]";
+  s = String("[") + h.blocked + "," + h.allowed + "]";
   return true;
 }
 static void handleHistory() {                  // /history.json, oldest sample first
@@ -903,14 +903,20 @@ static void shiftActivity() {                  // called from loop()
   StateGuard g;
   for (int i = 0; i < numClients; i++) clients[i].activity.shift();
 }
+#if defined(ESP8266)
+static const uint32_t TOTAL_RAM = 81920;
+static uint32_t lowestHeap() { return ESP.getFreeHeap(); }   // the core keeps no low mark
+#else
+static const uint32_t TOTAL_RAM = 327680;
+static uint32_t lowestHeap() { return ESP.getMinFreeHeap(); }
+#endif
 // Called from loop(): records what happened since the previous sample.
 static void sampleHistory() {
   static uint32_t lastBlocked = 0, lastAllowed = 0;
   if (millis() - sampledAtMs < HISTORY_STEP_S * 1000UL) return;
   sampledAtMs = millis();
-  const float temperature = temperatureRead();
   StateGuard g;
-  history.add(temperature, totalBlocked - lastBlocked, totalAllowed - lastAllowed);
+  history.add(totalBlocked - lastBlocked, totalAllowed - lastAllowed);
   lastBlocked = totalBlocked; lastAllowed = totalAllowed;
 }
 static void handleStats() {
@@ -922,7 +928,7 @@ static void handleStats() {
     StateGuard g;
     head = "{\"ip\":\"" + WiFi.localIP().toString() + "\",\"blocked\":" + totalBlocked + ",\"allowed\":" + totalAllowed +
            ",\"domains\":" + numHashes + ",\"rssi\":" + WiFi.RSSI() + ",\"temp\":" + String(temperatureRead(), 1) +
-           ",\"heap\":" + ESP.getFreeHeap() + ",\"maxDevices\":" + MAX_CLIENTS + ",\"peakWaiting\":" + peakWaiting + ",\"maxWaiting\":" + MAX_PENDING + ",\"uptime\":\"" + ut + "\",\"up\":" + up +
+           ",\"heap\":" + ESP.getFreeHeap() + ",\"minHeap\":" + lowestHeap() + ",\"totalRam\":" + TOTAL_RAM + ",\"maxDevices\":" + MAX_CLIENTS + ",\"peakWaiting\":" + peakWaiting + ",\"maxWaiting\":" + MAX_PENDING + ",\"uptime\":\"" + ut + "\",\"up\":" + up +
            ",\"dns\":\"" + upstreamDns.toString() + "\",\"dnsSource\":\"" + upstreamSource + "\"" +
            ",\"upurl\":\"" + jesc(updateUrl) + "\",\"upiv\":" + updateIntervalH + ",\"upstat\":\"" + jesc(updateStatus) + "\"" +
            ",\"blocking\":" + (blockingOn ? "true" : "false") +

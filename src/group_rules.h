@@ -8,7 +8,64 @@ static const int GROUP_MAX = 8;
 static const int MEMBER_MAX = 32;
 
 struct Member { uint8_t mac[6]; uint8_t group; };
-struct Rule { uint8_t group; uint8_t mac[6]; char domain[DOMAIN_MAX + 1]; };   // group 0: the MAC
+
+enum class Action : uint8_t { Ban, Block, Allow };   // Ban stops every lookup
+enum class Verdict { None, Banned, Blocked, Allowed };
+
+struct Clock {
+  bool set;          // the time is known
+  bool local;        // and a time zone was chosen, so day and minute mean something
+  uint32_t epoch;
+  uint8_t day;       // 0 = Sunday
+  uint16_t minute;   // since local midnight
+};
+
+// All zeros means always. Weekly hours and a date range may be combined.
+struct Schedule {
+  uint8_t days;            // bit 0 = Sunday; 0 = no weekly limit
+  uint16_t start, end;     // minutes; end before start runs overnight; equal is all day
+  uint32_t from, until;    // epoch seconds; 0 = open
+
+  bool valid() const { return days < 128 && start < 1440 && end < 1440 && (!until || until > from); }
+  // `restricts`: whether this is a ban or block, which should err towards staying on.
+  bool covers(const Clock& now, bool restricts) const {
+    const bool dated = from || until;
+    if (days && !(now.set && now.local)) return false;          // weekly hours wait for the clock
+    if (dated && !now.set) return restricts;
+    if ((from && now.epoch < from) || (until && now.epoch >= until)) return false;
+    if (!days) return true;
+    const bool today = days & (1 << now.day), yesterday = days & (1 << ((now.day + 6) % 7));
+    if (start == end) return today;
+    if (start < end) return today && now.minute >= start && now.minute < end;
+    return (today && now.minute >= start) || (yesterday && now.minute < end);
+  }
+};
+
+struct Rule {
+  uint16_t id;
+  Action action;
+  uint8_t group;           // 0: the device in `mac`
+  uint8_t mac[6];
+  Schedule when;
+  char domain[DOMAIN_MAX + 1];   // empty for a ban
+};
+
+// The layout the previous build saved; kept so an upgrade does not lose rules.
+struct RuleV1 { uint8_t group; uint8_t mac[6]; char domain[DOMAIN_MAX + 1]; };
+template <int RULES>
+struct PolicyV1 {
+  char groups[GROUP_MAX][NAME_MAX_LEN + 1];
+  Member member[MEMBER_MAX];
+  RuleV1 rule[RULES];
+  int members, rules;
+};
+
+// A POSIX time zone string such as "PST8PDT,M3.2.0,M11.1.0".
+inline bool validZone(const char* z) {
+  const size_t n = strlen(z);
+  if (n < 3 || n > 48) return false;
+  return strspn(z, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789<>+-,./:") == n;
+}
 
 // Plain data only, so it is saved and loaded as one block.
 template <int RULES>
@@ -44,62 +101,95 @@ public:
   }
 
   // Target: a group id, or group 0 with a device's MAC.
-  bool addRule(int id, const uint8_t* mac, const char* raw) {
-    char d[DOMAIN_MAX + 1];
-    if (!normalizeDomain(raw, d) || (id ? !exists(id) : !macKnown(mac))) return false;
-    if (ruleIndex(id, mac, d) >= 0) return true;
+  bool addRule(Action action, int id, const uint8_t* mac, const char* raw, const Schedule& when) {
+    Rule r = {};
+    if (action != Action::Ban && !normalizeDomain(raw, r.domain)) return false;
+    if (!when.valid() || (id ? !exists(id) : !macKnown(mac))) return false;
+    r.action = action; r.group = (uint8_t)id; r.when = when;
+    if (!id) memcpy(r.mac, mac, 6);
+    for (int i = 0; i < rules; i++) if (same(rule[i], r)) return true;
     if (rules >= RULES) return false;
-    Rule& r = rule[rules++];
-    r.group = (uint8_t)id; memset(r.mac, 0, 6); if (!id) memcpy(r.mac, mac, 6);
-    memcpy(r.domain, d, sizeof(d));
+    if (!++lastId) ++lastId;                           // 0 is never an id
+    r.id = lastId;
+    rule[rules++] = r;
     return true;
   }
-  bool removeRule(int id, const uint8_t* mac, const char* raw) {
-    char d[DOMAIN_MAX + 1];
-    if (!normalizeDomain(raw, d)) return false;
-    const int i = ruleIndex(id, mac, d);
-    if (i < 0) return false;
-    rule[i] = rule[--rules];
-    return true;
-  }
-  // Does a rule for this device, or its group, cover the domain or a parent of it?
-  bool blocks(const uint8_t* mac, const char* domain) const {
-    if (!rules || !macKnown(mac)) return false;    // the usual case costs one compare
-    const int id = groupOf(mac);
-    for (int i = 0; i < rules; i++) {
-      const Rule& r = rule[i];
-      if (r.group ? r.group != id : memcmp(r.mac, mac, 6) != 0) continue;
-      if (covers(r.domain, domain)) return true;
-    }
+  bool removeRule(int ruleId) {
+    for (int i = 0; i < rules; i++)
+      if (rule[i].id == ruleId) { rule[i] = rule[--rules]; return true; }
     return false;
   }
+  // Drops rules whose end date has passed, so they stop using slots.
+  void purge(uint32_t now) {
+    for (int i = rules - 1; i >= 0; i--)
+      if (rule[i].when.until && rule[i].when.until <= now) rule[i] = rule[--rules];
+  }
+  // A ban beats a block, which beats an allow.
+  Verdict judge(const uint8_t* mac, const char* domain, const Clock& now) const {
+    if (!rules || !macKnown(mac)) return Verdict::None;    // the usual case costs one compare
+    const int id = groupOf(mac);
+    Verdict verdict = Verdict::None;
+    for (int i = 0; i < rules; i++) {
+      const Rule& r = rule[i];
+      if (!targets(r, mac, id) || !r.when.covers(now, r.action != Action::Allow)) continue;
+      if (r.action == Action::Ban) return Verdict::Banned;
+      if (!under(r.domain, domain)) continue;
+      if (r.action == Action::Block) verdict = Verdict::Blocked;
+      else if (verdict == Verdict::None) verdict = Verdict::Allowed;
+    }
+    return verdict;
+  }
+  bool banned(const uint8_t* mac, const Clock& now) const { return judge(mac, "", now) == Verdict::Banned; }
   int ruleCount() const { return rules; }
   const Rule& ruleAt(int i) const { return rule[i]; }
+
+  bool import(const PolicyV1<RULES>& old) {
+    if (old.members < 0 || old.members > MEMBER_MAX || old.rules < 0 || old.rules > RULES) return false;
+    memcpy(groups, old.groups, sizeof(groups));
+    memcpy(member, old.member, sizeof(member));
+    members = old.members; rules = 0;
+    for (int i = 0; i < old.rules; i++) {
+      Rule r = {};
+      r.id = ++lastId; r.action = Action::Block; r.group = old.rule[i].group;
+      memcpy(r.mac, old.rule[i].mac, 6);
+      memcpy(r.domain, old.rule[i].domain, DOMAIN_MAX);
+      rule[rules++] = r;
+    }
+    return valid();
+  }
 
   // After loading from flash: never trust counts or terminators.
   bool valid() {
     if (members < 0 || members > MEMBER_MAX || rules < 0 || rules > RULES) return false;
     for (int i = 0; i < GROUP_MAX; i++) groups[i][NAME_MAX_LEN] = 0;
-    for (int i = 0; i < rules; i++) rule[i].domain[DOMAIN_MAX] = 0;
+    for (int i = 0; i < rules; i++) {
+      Rule& r = rule[i];
+      r.domain[DOMAIN_MAX] = 0;
+      if ((uint8_t)r.action > (uint8_t)Action::Allow || r.group > GROUP_MAX || !r.when.valid()) return false;
+    }
     return true;
   }
 
 private:
-  static bool covers(const char* parent, const char* domain) {
+  static bool under(const char* parent, const char* domain) {
     const size_t p = strlen(parent), d = strlen(domain);
     return d >= p && !strcmp(domain + d - p, parent) && (d == p || domain[d - p - 1] == '.');
   }
+  static bool targets(const Rule& r, const uint8_t* mac, int id) {
+    return r.group ? r.group == id : !memcmp(r.mac, mac, 6);
+  }
+  static bool same(const Rule& a, const Rule& b) {
+    return a.action == b.action && a.group == b.group && !memcmp(a.mac, b.mac, 6) && !strcmp(a.domain, b.domain) &&
+           a.when.days == b.when.days && a.when.start == b.when.start && a.when.end == b.when.end &&
+           a.when.from == b.when.from && a.when.until == b.when.until;
+  }
   int memberIndex(const uint8_t* mac) const {
     for (int i = 0; i < members; i++) if (!memcmp(member[i].mac, mac, 6)) return i;
-    return -1;
-  }
-  int ruleIndex(int id, const uint8_t* mac, const char* d) const {
-    for (int i = 0; i < rules; i++)
-      if (rule[i].group == id && (id || !memcmp(rule[i].mac, mac, 6)) && !strcmp(rule[i].domain, d)) return i;
     return -1;
   }
   char groups[GROUP_MAX][NAME_MAX_LEN + 1] = {};
   Member member[MEMBER_MAX] = {};
   Rule rule[RULES] = {};
   int members = 0, rules = 0;
+  uint16_t lastId = 0;
 };

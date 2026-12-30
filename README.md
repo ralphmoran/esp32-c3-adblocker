@@ -26,7 +26,7 @@ query in ──▶ extract domain ──▶ FNV-1a hash (+ parent suffixes)
 | Dashboard | Tabs, per-device activity, names, allow list, start time, safe buttons |
 | Size | 64 KB freed: compressed page, no C++ exceptions |
 | Bans | Follow the device's MAC, not its IP |
-| Groups | Block domains for one device or a group of them |
+| Groups and rules | Ban, block or allow by device or group, on a schedule |
 | DNS | Own task, never waits for the resolver, survives bursts |
 | Updates | Old list kept until the new one checks out |
 | Firmware over WiFi | Needs a `BOOT` press |
@@ -42,9 +42,10 @@ flowchart TD
     D[Device asks for a name] --> Q[Receive task queues it]
     Q --> B{Device banned?}
     B -- yes --> Z[Answer 0.0.0.0]
-    B -- no --> G1{Blocked for this device or group?}
-    G1 -- yes --> Z
-    G1 -- no --> P{Blocking paused?}
+    B -- no --> G1{Rule active for this device or group?}
+    G1 -- ban or block --> Z
+    G1 -- allow --> F2[Forward upstream]
+    G1 -- none --> P{Blocking paused?}
     P -- yes --> F[Forward to resolver]
     P -- no --> A{On allow list?}
     A -- yes --> F
@@ -355,11 +356,15 @@ dig @<c3-ip> doubleclick.net   # -> 0.0.0.0  (blocked)
 dig @<c3-ip> github.com        # -> real IP  (forwarded)
 ```
 
-## Groups and per-device blocks
+## Groups and rules
 
 - Devices tab: add a group, then pick each device's group (one per device).
-- Domains tab: block a domain for a group or one device.
-- These beat the allow list and stay on while blocking is paused.
+- Rules tab: ban, block or allow, for a device or a group.
+- When: always, for a while, weekly hours, or between dates.
+- A ban beats a block, which beats an allow.
+- Rules override both domain lists and stay on while blocking is paused.
+- Weekly hours need a time zone (Rules tab) and internet time.
+- After a power cut, dated bans stay on; weekly hours wait for the time.
 - Up to 8 groups, 32 grouped devices, 100 rules; subdomains included.
 - Not available on the ESP8266, which can't see MAC addresses.
 
@@ -428,7 +433,7 @@ Know these before relying on it.
 ## Done / how it could grow
 
 - ✅ Web dashboard — per-device activity, bans, names, block and allow lists
-- ✅ Device groups with per-group and per-device blocks
+- ✅ Device groups and scheduled ban, block and allow rules
 - ✅ mDNS (`c3adblock.local`) for discovery
 - ✅ OTA — firmware + blocklist update over WiFi, plus scheduled remote blocklist pulls
 - ✅ Captive-portal WiFi setup (no hardcoded creds)

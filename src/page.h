@@ -38,12 +38,13 @@ button.go{background:var(--ok);border-color:var(--ok);color:var(--bg);font-weigh
 button.ban,button.danger{color:var(--bad)}
 :focus-visible{outline:2px solid var(--ok);outline-offset:2px}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}.row input:not([size]){flex:1;min-width:180px}
+.days label{white-space:nowrap}.row.days input:not([size]){min-width:0;flex:none}[hidden]{display:none!important}
 .pager{padding:8px 12px;border-top:1px solid var(--line)}.pager:empty{display:none}
 #offline{display:none;border-color:var(--bad);color:var(--bad)}
 button:disabled{opacity:.5;cursor:default}
 </style></head><body>
 <header><div class=wrap><h1>🛡️ C3 AdBlock <small id=host></small></h1>
-<nav><a href=#overview>Overview</a><a href=#devices>Devices</a><a href=#domains>Domains</a><a href=#settings>Settings</a></nav></div></header>
+<nav><a href=#overview>Overview</a><a href=#devices>Devices</a><a href=#domains>Domains</a><a href=#rules>Rules</a><a href=#settings>Settings</a></nav></div></header>
 <main class=wrap>
 <div class=panel id=offline>Cannot reach the board. Retrying&hellip;</div>
 <section id=t-overview>
@@ -58,7 +59,7 @@ button:disabled{opacity:.5;cursor:default}
 <section id=t-devices>
 <div id=devlist><h2>Devices</h2><div class=mut>Open a device to see what it looked up.</div>
 <div class=tw><table id=ct><thead><tr><th>Device</th><th>Group</th><th>MAC</th><th>Blocked</th><th>Allowed</th><th></th></tr></thead><tbody></tbody></table></div>
-<h2>Groups</h2><div class=mut>Pick a device's group above. Block domains for a group under Domains.</div>
+<h2>Groups</h2><div class=mut>Pick a device's group above. Set what a group may do under Rules.</div>
 <div class=row><input id=gname maxlength=24 placeholder="Kids" aria-label="New group name"><button class=go onclick=addGroup(this)>Add group</button></div>
 <div class=tw><table id=gt><tbody></tbody></table></div></div>
 <div id=devone hidden><p><a href=#devices>&larr; All devices</a></p><h2 id=devname></h2>
@@ -70,12 +71,21 @@ button:disabled{opacity:.5;cursor:default}
 <h2>Allowed</h2><div class=mut>Never blocked, subdomains included.</div>
 <div class=row><input id=adom placeholder="example.com" aria-label="Domain to allow"><button class=go onclick=addAllow(this)>Allow domain</button></div>
 <div class=tw><table id=al><tbody></tbody></table></div>
-<h2>Blocked for a group or device</h2><div class=mut>Beats the allow list, and stays on while blocking is paused.</div>
-<div class=row><input id=rdom placeholder="video.example.com" aria-label="Domain to block for one target"><select id=rtarget aria-label="Group or device"></select><button class=go onclick=addRule(this)>Block for them</button></div>
-<div class=tw><table id=rl><tbody></tbody></table></div>
 <h2>Blocked by you</h2><div class=mut>Added on top of the blocklist.</div>
 <div class=row><input id=dom placeholder="ads.example.com" aria-label="Domain to block"><button class=go onclick=addDom(this)>Block domain</button></div>
 <div class=tw><table id=cl><tbody></tbody></table></div>
+</section>
+<section id=t-rules>
+<h2>Add a rule</h2><div class=mut>A ban beats a block, which beats an allow. Rules stay on while blocking is paused.</div>
+<div class=row><select id=rwhat aria-label=What><option value=0>Ban all internet</option><option value=1>Block a domain</option><option value=2>Allow a domain</option></select>
+<input id=rdom placeholder="video.example.com" aria-label=Domain hidden>for<select id=rtarget aria-label="Group or device"></select></div>
+<div class=row><select id=rwhen aria-label=When><option value=always>always</option><option value=3600>for 1 hour</option><option value=86400>for 1 day</option><option value=604800>for 1 week</option><option value=2592000>for 30 days</option><option value=week>weekly hours</option><option value=dates>between dates</option></select>
+<span class="row days" id=rweek hidden></span>
+<span class=row id=rdates hidden>from<input type=datetime-local id=rfrom aria-label=From>to<input type=datetime-local id=rto aria-label=To></span>
+<button class=go onclick=addRule(this)>Add rule</button></div>
+<div class=tw><table id=rl><thead><tr><th>Rule</th><th>Who</th><th>When</th><th>Now</th><th></th></tr></thead><tbody></tbody></table></div>
+<div class=panel><h2>Clock</h2><p>Weekly hours need your time zone. Board time: <span id=btime>&mdash;</span></p>
+<div class=row><select id=tz aria-label="Time zone"></select><button onclick=saveZone(this)>Save time zone</button></div></div>
 </section>
 <section id=t-settings>
 <div class=panel><h2>Upload blocklist</h2><p>Build <code>blocklist.bin</code> with <code>tools/build_blocklist.py</code>. No USB needed.</p>
@@ -131,14 +141,16 @@ sys.innerHTML=[['Total blocked',fmt(s.blocked),'b'],['Total allowed',fmt(s.allow
 groups=s.groups;rules=s.rules;devices=s.clients;
 const gopts=g=>'<option value=0>No group</option>'+groups.map(x=>`<option value=${x.id}${x.id===g?' selected':''}>${esc(x.name)}</option>`).join('');
 show(ct,s.clients.sort((a,b)=>(b.blocked+b.allowed)-(a.blocked+a.allowed)).map(c=>
-`<tr><td>${c.name?esc(c.name)+'<br><span class=mut>'+c.ip+'</span>':c.ip}${c.banned?' <span class=tag>BANNED</span>':''}</td><td><select class=grp data-mac="${c.mac}" aria-label=Group>${gopts(c.group)}</select></td><td>${c.mac}</td>
+`<tr><td>${c.name?esc(c.name)+'<br><span class=mut>'+c.ip+'</span>':c.ip}${c.banned?' <span class=tag>BANNED</span>':c.ruled?' <span class=tag>BLOCKED BY RULE</span>':''}</td><td><select class=grp data-mac="${c.mac}" aria-label=Group>${gopts(c.group)}</select></td><td>${c.mac}</td>
 <td class=b>${fmt(c.blocked)}</td><td class=a>${fmt(c.allowed)}</td>
 <td class=end><a class=btn href="#devices/${c.ip}">Activity</a> <button class=ban data-ip="${c.ip}">${c.banned?'Unban':'Ban'}</button> <button class=nm data-mac="${c.mac}" data-name="${esc(c.name)}">Name</button></td></tr>`),'no devices yet');
 let who=Object.fromEntries(s.clients.map(c=>[c.ip,c.name||c.ip]));
 show(gt,groups.map(g=>`<tr><td>${esc(g.name)}</td><td class=mut>${devices.filter(c=>c.group===g.id).length} seen</td><td class=end><button class=gdel data-id=${g.id} data-name="${esc(g.name)}">remove</button></td></tr>`),'no groups yet');
-show(rl,rules.map(r=>`<tr><td>${esc(r.d)}</td><td>${esc(targetName(r))}</td><td class=end><button data-u="${ruleUrl(r.d,r.g,r.mac)}&del=1">remove</button></td></tr>`),'none yet');
+show(rl,rules.map(r=>`<tr><td>${esc(ruleName(r))}</td><td>${esc(targetName(r))}</td><td>${esc(whenText(r))}</td><td class=${r.on?'b':'mut'}>${r.on?'on':r.until&&r.until*1000<Date.now()?'ended':'waiting'}</td><td class=end><button data-u="/rule?del=${r.id}">remove</button></td></tr>`),'no rules yet');
 let targets=groups.map(g=>`<option value="g=${g.id}">Group: ${esc(g.name)}</option>`).join('')+devices.filter(c=>c.mac!=='00:00:00:00:00:00').map(c=>`<option value="mac=${c.mac}">${esc(c.name||c.ip)}</option>`).join('');
 if(document.activeElement!==rtarget&&rtarget.dataset.html!==targets){let keep=rtarget.value;rtarget.dataset.html=targets;rtarget.innerHTML=targets;if(keep)rtarget.value=keep}
+btime.textContent=s.clock||(s.clockSet?'choose a time zone below':'not known yet');
+if(document.activeElement!==tz&&!tz.dataset.picked)tz.value=s.tz||browserZone();
 show(rb,s.recent.sort((a,b)=>a.ago-b.ago).map(r=>`<tr><td>${esc(r.d)}</td><td>${esc(who[r.ip]||r.ip)}</td><td>${r.n}</td><td>${ago(r.ago)}</td><td class=end><button class=alw data-d="${esc(r.d)}">Allow</button></td></tr>`),'nothing blocked yet');
 show(al,s.allow.map(d=>`<tr><td>${esc(d)}</td><td class=end><button class=unal data-d="${esc(d)}">remove</button></td></tr>`),'none yet');
 show(cl,s.custom.map(d=>`<tr><td>${esc(d)}</td><td class=end><button class=rmbtn data-d="${esc(d)}">remove</button></td></tr>`),'none yet');
@@ -157,23 +169,62 @@ show(qt,q.filter(e=>e.ip===ip&&(qres.value===''||e.b==qres.value)).sort((a,b)=>a
 `<tr><td>${esc(e.d)}</td><td class=${e.b?'b':'a'}>${e.b?'Blocked':'Allowed'}</td><td>${e.n}</td><td>${ago(e.ago)}</td><td class=end>${actions(e,dev)}</td></tr>`),'no recent lookups');}
 let groups=[],rules=[],devices=[];
 const covers=(rule,d)=>d===rule||d.endsWith('.'+rule);
-function ruleUrl(d,g,mac){return'/rule?d='+encodeURIComponent(d)+(g?'&g='+g:'&mac='+mac)}
+const who2=(g,mac)=>g?'&g='+g:'&mac='+mac;
+function ruleUrl(a,d,g,mac){return'/rule?a='+a+'&d='+encodeURIComponent(d)+who2(g,mac)}
+function ruleName(r){return r.a===0?'Ban all internet':(r.a===1?'Block ':'Allow ')+r.d}
+const DAYS=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+const clockText=m=>String(m/60|0).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+const dateText=t=>new Date(t*1000).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+function whenText(r){let p=[];
+if(r.days)p.push(DAYS.filter((_,i)=>r.days>>i&1).join(' ')+(r.start===r.end?', all day':', '+clockText(r.start)+'–'+clockText(r.end)));
+if(r.from)p.push('from '+dateText(r.from));if(r.until)p.push('until '+dateText(r.until));
+return p.join(', ')||'always'}
 function targetName(r){if(r.g)return'Group: '+((groups.find(g=>g.id===r.g)||{}).name||r.g);
 let c=devices.find(c=>c.mac===r.mac);return c?c.name||c.ip:r.mac}
 function button(url,label){return`<button data-u="${esc(url)}">${label}</button>`}
 // A lookup stopped by a rule offers to lift that rule; "Allow" would not override it.
-function actions(e,dev){const hit=rules.find(r=>(r.g?r.g===dev.group:r.mac===dev.mac)&&covers(r.d,e.d));
-if(hit)return button(ruleUrl(hit.d,hit.g,hit.mac)+'&del=1',hit.g?'Unblock for group':'Unblock here');
+function actions(e,dev){const mine=rules.filter(r=>r.on&&(r.g?r.g===dev.group:r.mac===dev.mac));
+if(e.b&&mine.some(r=>r.a===0))return'<a class=btn href=#rules>Banned by a rule</a>';
+const hit=mine.find(r=>r.a===1&&covers(r.d,e.d));
+if(hit)return button('/rule?del='+hit.id,hit.g?'Unblock for group':'Unblock here');
 let html=button((e.b?'/allow':'/addblock')+'?d='+encodeURIComponent(e.d),e.b?'Allow':'Block');
-if(!e.b&&dev.mac){html+=' '+button(ruleUrl(e.d,0,dev.mac),'Block here');
-if(dev.group)html+=' '+button(ruleUrl(e.d,dev.group),'Block for group')}
+if(!e.b&&dev.mac){html+=' '+button(ruleUrl(1,e.d,0,dev.mac),'Block here');
+if(dev.group)html+=' '+button(ruleUrl(1,e.d,dev.group),'Block for group')}
 return html}
 qres.onchange=()=>{pages.qt=0;load()};
 document.addEventListener('click',e=>{let u=e.target.dataset.u;if(u)act(u,e.target)});
 function addGroup(b){let n=gname.value.trim();if(n){act('/group?name='+encodeURIComponent(n),b);gname.value=''}}
-function addRule(b){let d=rdom.value.trim();if(d&&rtarget.value){act('/rule?d='+encodeURIComponent(d)+'&'+rtarget.value,b);rdom.value=''}}
+// The time zones offered, as the board's C library spells them.
+const ZONES=[['US Eastern','EST5EDT,M3.2.0,M11.1.0','America/New_York'],['US Central','CST6CDT,M3.2.0,M11.1.0','America/Chicago'],
+['US Mountain','MST7MDT,M3.2.0,M11.1.0','America/Denver'],['US Arizona','MST7','America/Phoenix'],['US Pacific','PST8PDT,M3.2.0,M11.1.0','America/Los_Angeles'],
+['Alaska','AKST9AKDT,M3.2.0,M11.1.0','America/Anchorage'],['Hawaii','HST10','Pacific/Honolulu'],['Atlantic','AST4ADT,M3.2.0,M11.1.0','America/Halifax'],
+['Mexico City','CST6','America/Mexico_City'],['Bogota, Lima','<-05>5','America/Bogota'],['Sao Paulo, Buenos Aires','<-03>3','America/Sao_Paulo'],
+['UTC','UTC0','UTC'],['UK, Ireland','GMT0BST,M3.5.0/1,M10.5.0','Europe/London'],['Central Europe','CET-1CEST,M3.5.0,M10.5.0/3','Europe/Paris'],
+['Eastern Europe','EET-2EEST,M3.5.0/3,M10.5.0/4','Europe/Athens'],['India','IST-5:30','Asia/Kolkata'],['China','CST-8','Asia/Shanghai'],
+['Japan','JST-9','Asia/Tokyo'],['Sydney','AEST-10AEDT,M10.1.0,M4.1.0/3','Australia/Sydney']];
+tz.innerHTML=ZONES.map(z=>`<option value="${esc(z[1])}">${z[0]}</option>`).join('');
+function browserZone(){let n=Intl.DateTimeFormat().resolvedOptions().timeZone;return(ZONES.find(z=>z[2]===n)||ZONES[11])[1]}
+tz.onchange=()=>tz.dataset.picked=1;
+function saveZone(b){delete tz.dataset.picked;act('/timezone?tz='+encodeURIComponent(tz.value),b)}
+rweek.innerHTML=DAYS.map((d,i)=>`<label><input type=checkbox value=${i} ${i>0&&i<6?'checked':''}>${d}</label>`).join('')+'<input type=time id=rstart value="08:00" aria-label="Start time">to<input type=time id=rend value="18:00" aria-label="End time">';
+rwhat.onchange=()=>rdom.hidden=rwhat.value==='0';
+rwhen.onchange=()=>{rweek.hidden=rwhen.value!=='week';rdates.hidden=rwhen.value!=='dates'};
+const minutes=v=>{let[h,m]=v.split(':');return h*60+ +m};
+const epoch=v=>v?Math.floor(new Date(v).getTime()/1000):0;
+// The "when" part of the request, or null if the form is incomplete.
+function whenQuery(){let w=rwhen.value;
+if(w==='always')return'';
+if(w==='week'){let days=[...rweek.querySelectorAll(':checked')].reduce((n,c)=>n|1<<c.value,0);
+return days&&rstart.value&&rend.value?`&days=${days}&start=${minutes(rstart.value)}&end=${minutes(rend.value)}`:null}
+if(w==='dates')return rfrom.value||rto.value?`&from=${epoch(rfrom.value)}&until=${epoch(rto.value)}`:null;
+return'&until='+(Math.floor(Date.now()/1000)+ +w)}
+function addRule(b){let d=rwhat.value==='0'?'':rdom.value.trim(),when=whenQuery();
+if(!rtarget.value)return alert('No device or group yet.');
+if(rwhat.value!=='0'&&!d)return alert('Enter a domain.');
+if(when===null)return alert('Pick the days and times, or a date.');
+act('/rule?a='+rwhat.value+'&d='+encodeURIComponent(d)+'&'+rtarget.value+when,b);rdom.value=''}
 ct.addEventListener('change',e=>{if(e.target.classList.contains('grp')){e.target.blur();act('/assign?mac='+e.target.dataset.mac+'&g='+e.target.value,e.target)}});
-gt.addEventListener('click',e=>{if(e.target.classList.contains('gdel')&&confirm('Remove group "'+e.target.dataset.name+'" and its blocks?'))act('/group?del='+e.target.dataset.id,e.target)});
+gt.addEventListener('click',e=>{if(e.target.classList.contains('gdel')&&confirm('Remove group "'+e.target.dataset.name+'" and its rules?'))act('/group?del='+e.target.dataset.id,e.target)});
 function addDom(b){let d=dom.value.trim();if(d){act('/addblock?d='+encodeURIComponent(d),b);dom.value=''}}
 ct.addEventListener('click',e=>{if(e.target.classList.contains('ban'))act('/ban?ip='+e.target.dataset.ip,e.target)});
 cl.addEventListener('click',e=>{if(e.target.classList.contains('rmbtn'))act('/unblock?d='+encodeURIComponent(e.target.dataset.d),e.target)});

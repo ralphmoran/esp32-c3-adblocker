@@ -111,6 +111,7 @@ BanList<32> banned;                   // devices refused all lookups, saved to /
 #define RULE_MAX 100                  // about 108 bytes each
 #endif
 static Policy<RULE_MAX> policy;       // saved to /policy.bin
+static String timeZone;               // POSIX form, saved to /tz.txt; empty until chosen
 
 // remote blocklist auto-update
 String updateUrl = "";              // URL of a prebuilt blocklist.bin (e.g. GitHub release asset)
@@ -357,8 +358,13 @@ static void saveBanned() {                     // web side only, the single writ
 static const char* POLICY_PATH = "/policy.bin";
 static void loadPolicy() {                     // a file of another size is from another build
   File f = LittleFS.open(POLICY_PATH, "r"); if (!f) return;
-  if (f.size() != sizeof(policy) || f.read((uint8_t*)&policy, sizeof(policy)) != sizeof(policy) || !policy.valid())
-    policy = Policy<RULE_MAX>();
+  if (f.size() == sizeof(policy)) {
+    if (f.read((uint8_t*)&policy, sizeof(policy)) != sizeof(policy) || !policy.valid()) policy = Policy<RULE_MAX>();
+  } else if (f.size() == sizeof(PolicyV1<RULE_MAX>)) {          // written before schedules
+    PolicyV1<RULE_MAX>* old = (PolicyV1<RULE_MAX>*)malloc(sizeof(PolicyV1<RULE_MAX>));
+    if (old && (f.read((uint8_t*)old, sizeof(*old)) != sizeof(*old) || !policy.import(*old))) policy = Policy<RULE_MAX>();
+    free(old);
+  }
   f.close();
 }
 static bool savePolicy() {                     // web side only; replaced atomically
@@ -366,6 +372,30 @@ static bool savePolicy() {                     // web side only; replaced atomic
   const bool whole = f.write((const uint8_t*)&policy, sizeof(policy)) == sizeof(policy);
   f.close();
   return whole && LittleFS.rename("/policy.new", POLICY_PATH);
+}
+
+// ---------- clock ----------
+// Schedules need the time of day; NTP supplies it, the chosen zone localises it.
+static Clock clockNow() {                      // call with the state lock held
+  static Clock c = {};
+  const time_t t = time(nullptr);
+  const bool set = t > 1700000000, local = timeZone.length() > 0;
+  if ((uint32_t)t != c.epoch || local != c.local) {             // at most once a second
+    struct tm tm; localtime_r(&t, &tm);
+    c = Clock{set, local, (uint32_t)t, (uint8_t)tm.tm_wday, (uint16_t)(tm.tm_hour * 60 + tm.tm_min)};
+  }
+  return c;
+}
+static void applyZone() {
+  setenv("TZ", timeZone.length() ? timeZone.c_str() : "UTC0", 1); tzset();
+}
+static void startClock() {
+  File f = LittleFS.open("/tz.txt", "r");
+  if (f) { String z = f.readStringUntil('\n'); z.trim(); if (validZone(z.c_str())) timeZone = z; f.close(); }
+#if !defined(ESP8266)
+  configTzTime(timeZone.length() ? timeZone.c_str() : "UTC0", "pool.ntp.org", "time.google.com");
+#endif
+  applyZone();
 }
 
 // ---------- client table ----------
@@ -573,10 +603,11 @@ static void answerQuery(const Packet& p, int qlen) {
   {
     StateGuard g;
     Dev* c = getClient((uint32_t)cip);
-    bool ban = banned.has(c->mac, (uint32_t)cip);
-    // Family rules: they beat the allow list and stay on while blocking is paused.
-    bool ruled = !ban && dl && policy.blocks(c->mac, domain);
-    bool listed = !ban && !ruled && blockingOn && dl && !isAllowed(domain) && (numHashes || custom.n) && isBlocked(domain);
+    // Family rules: they beat both lists and stay on while blocking is paused.
+    const Verdict rule = policy.ruleCount() ? policy.judge(c->mac, dl ? domain : "", clockNow()) : Verdict::None;
+    bool ban = rule == Verdict::Banned || banned.has(c->mac, (uint32_t)cip);
+    bool ruled = !ban && rule == Verdict::Blocked;
+    bool listed = !ban && rule == Verdict::None && blockingOn && dl && !isAllowed(domain) && (numHashes || custom.n) && isBlocked(domain);
     blocked = ban || ruled || listed;
     if (dl) queries.add(domain, (uint32_t)cip, blocked, millis());
     if (listed) recentBlocked.add(domain, (uint32_t)cip, true, millis());
@@ -709,7 +740,7 @@ static bool clientItem(int i, String& s) {
   const int n = nameIndex(c.mac);
   s = "{\"ip\":\"" + IPAddress(c.ip).toString() + "\",\"name\":\"" + (n >= 0 ? jesc(names[n].name) : String()) +
       "\",\"mac\":\"" + macStr(c.mac) + "\",\"blocked\":" + c.blocked + ",\"allowed\":" + c.allowed +
-      ",\"banned\":" + (banned.has(c.mac, c.ip) ? "true" : "false") + ",\"group\":" + policy.groupOf(c.mac) + "}";
+      ",\"banned\":" + (banned.has(c.mac, c.ip) ? "true" : "false") + ",\"group\":" + policy.groupOf(c.mac) + ",\"ruled\":" + (policy.banned(c.mac, clockNow()) ? "true" : "false") + "}";
   return true;
 }
 static String groupsJson() {                   // at most GROUP_MAX short entries
@@ -721,8 +752,19 @@ static String groupsJson() {                   // at most GROUP_MAX short entrie
 static bool ruleItem(int i, String& s) {
   if (i >= policy.ruleCount()) return false;
   const Rule& r = policy.ruleAt(i);
-  s = String("{\"d\":\"") + r.domain + "\",\"g\":" + r.group + ",\"mac\":\"" + (r.group ? String() : macStr(r.mac)) + "\"}";
+  const Schedule& w = r.when;
+  s = String("{\"id\":") + r.id + ",\"a\":" + (int)r.action + ",\"g\":" + r.group + ",\"mac\":\"" + (r.group ? String() : macStr(r.mac)) +
+      "\",\"d\":\"" + r.domain + "\",\"days\":" + w.days + ",\"start\":" + w.start + ",\"end\":" + w.end +
+      ",\"from\":" + w.from + ",\"until\":" + w.until +
+      ",\"on\":" + (w.covers(clockNow(), r.action != Action::Allow) ? "true" : "false") + "}";
   return true;
+}
+static String clockJson() {                    // call with the state lock held
+  const Clock c = clockNow();
+  static const char* const DAY[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+  char now[12] = "";
+  if (c.set && c.local) snprintf(now, sizeof(now), "%s %02u:%02u", DAY[c.day], c.minute / 60, c.minute % 60);
+  return String("\"clock\":\"") + now + "\",\"clockSet\":" + (c.set ? "true" : "false") + ",\"tz\":\"" + jesc(timeZone.c_str()) + "\"";
 }
 static void handleStats() {
   if (!requireLogin()) return;
@@ -744,8 +786,9 @@ static void handleStats() {
   out.begin(head.c_str());
   out.array(clientItem);
   String groups;
-  { StateGuard g; groups = groupsJson(); }
-  out.add("],\"groups\":[" + groups + "],\"rules\":[");
+  String clockPart;
+  { StateGuard g; groups = groupsJson(); clockPart = clockJson(); }
+  out.add("]," + clockPart + ",\"groups\":[" + groups + "],\"rules\":[");
   out.array(ruleItem);
   out.add("],\"custom\":[");
   out.array([](int i, String& s) { return setItem(custom, i, s); });
@@ -790,14 +833,41 @@ static void handleAssign() {                   // /assign?mac=..&g=1  (g=0 leave
   if (!requireAuth()) return;
   changePolicy([] { uint8_t mac[6]; return parseMac(web.arg("mac").c_str(), mac) && policy.assign(mac, web.arg("g").toInt()); });
 }
-static void handleRule() {                     // /rule?d=x.com&g=1  or  &mac=..; &del=1 removes
+// A whole number from the request, no larger than max; absent means 0.
+static bool argNumber(const char* name, uint32_t max, uint32_t* out) {
+  const String v = web.arg(name);
+  char* end = nullptr;
+  *out = v.length() ? strtoul(v.c_str(), &end, 10) : 0;
+  return !v.length() || (isdigit((unsigned char)v[0]) && !*end && *out <= max);
+}
+static bool addRuleFromRequest() {             // call with the state lock held
+  uint32_t a, g, days, start, stop, from, until;
+  if (!web.hasArg("a") || !argNumber("a", 2, &a) || !argNumber("g", GROUP_MAX, &g) || !argNumber("days", 127, &days) ||
+      !argNumber("start", 1439, &start) || !argNumber("end", 1439, &stop) ||
+      !argNumber("from", UINT32_MAX, &from) || !argNumber("until", UINT32_MAX, &until)) return false;
+  uint8_t mac[6] = {};
+  if (!g && !parseMac(web.arg("mac").c_str(), mac)) return false;
+  const Clock now = clockNow();
+  if (now.set) {
+    if (until && until <= now.epoch) return false;
+    policy.purge(now.epoch);
+  }
+  const Schedule when = {(uint8_t)days, (uint16_t)start, (uint16_t)stop, from, until};
+  return policy.addRule((Action)a, (int)g, mac, web.arg("d").c_str(), when);
+}
+static void handleRule() {                     // /rule?a=1&d=x.com&g=1&days=62&start=480&end=1080  or  /rule?del=7
   if (!requireAuth()) return;
-  changePolicy([] {
-    const int id = web.arg("g").toInt();
-    uint8_t mac[6] = {};
-    if (!id && !parseMac(web.arg("mac").c_str(), mac)) return false;
-    return web.hasArg("del") ? policy.removeRule(id, mac, web.arg("d").c_str()) : policy.addRule(id, mac, web.arg("d").c_str());
-  });
+  changePolicy([] { return web.hasArg("del") ? policy.removeRule(web.arg("del").toInt()) : addRuleFromRequest(); });
+}
+static void handleTimeZone() {                 // /timezone?tz=PST8PDT,M3.2.0,M11.1.0
+  if (!requireAuth()) return;
+  const String z = web.arg("tz");
+  if (!validZone(z.c_str())) { replyDone(false); return; }
+  { StateGuard g; timeZone = z; applyZone(); }
+  File f = LittleFS.open("/tz.txt", "w");
+  const bool saved = f && f.print(z) == z.length();
+  if (f) f.close();
+  replyDone(saved);
 }
 static void handleBan() {
   if (!requireAuth()) return;
@@ -1213,7 +1283,7 @@ void setup() {
 #endif
   reopenBlocklist();
   Serial.printf("blocklist: %u domains\n", numHashes);
-  loadSet(custom); loadSet(allowed); loadNames(); loadBanned(); loadPolicy(); loadUpdateCfg(); upstreamLoad();
+  loadSet(custom); loadSet(allowed); loadNames(); loadBanned(); loadPolicy(); startClock(); loadUpdateCfg(); upstreamLoad();
   Serial.printf("custom: %d, allowed: %d, banned: %d\n", custom.n, allowed.n, banned.size());
   Serial.printf("[mem] free heap %u bytes\n", (unsigned)ESP.getFreeHeap());
 
@@ -1246,6 +1316,7 @@ void setup() {
   web.on("/group", handleGroup);
   web.on("/assign", handleAssign);
   web.on("/rule", handleRule);
+  web.on("/timezone", handleTimeZone);
   // The newest choice wins: blocking a domain drops its allow entry, and vice versa.
   web.on("/addblock", []() { if (!requireAuth()) return; removeDomain(allowed, web.arg("d")); replyDone(addDomain(custom, web.arg("d"))); });
   web.on("/unblock",  []() { if (!requireAuth()) return; replyDone(removeDomain(custom, web.arg("d"))); });

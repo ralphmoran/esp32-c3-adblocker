@@ -217,7 +217,16 @@ pio run -t uploadfs          # classic ESP32: add -e esp32dev to BOTH commands
 pio device monitor          # -> http://c3adblock.local
 ```
 
-The dashboard lives in `src/page.h`; the build compresses it (`tools/gzip_page.py`).
+### Editing the dashboard
+
+| File | Holds |
+|---|---|
+| `web/index.html` | Tabs, panels, text |
+| `web/style.css` | Colours and layout |
+| `web/app.js` | Behaviour and graphs |
+
+Preview without a board: `python3 tools/preview_page.py`, then open `.pio/preview.html`.
+The build compresses these into the firmware.
 
 ### Your own blocklists
 

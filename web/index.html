@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang=en>
+<head>
+  <meta charset=utf-8>
+  <meta name=viewport content="width=device-width,initial-scale=1">
+  <title>C3 AdBlock</title>
+  <!-- style.css -->
+</head>
+<body>
+
+<header>
+  <div class=wrap>
+    <h1>🛡️ C3 AdBlock <small id=host></small></h1>
+    <nav>
+      <a href=#overview>Overview</a>
+      <a href=#devices>Devices</a>
+      <a href=#domains>Domains</a>
+      <a href=#rules>Rules</a>
+      <a href=#settings>Settings</a>
+    </nav>
+  </div>
+</header>
+
+<main class=wrap>
+<div class=panel id=offline>Cannot reach the board. Retrying&hellip;</div>
+
+
+<!-- ============================ OVERVIEW ============================ -->
+<section id=t-overview>
+  <div class=panel id=blockbar>
+    <span id=blockdot>🛡️</span>
+    <b id=blockstate data-on=1>Blocking active</b>
+    <select id=pause-length aria-label="Pause length">
+      <option value=30>30s</option>
+      <option value=300 selected>5 min</option>
+      <option value=1800>30 min</option>
+      <option value=0>until I re-enable</option>
+    </select>
+    <button id=pause-button>Pause</button>
+  </div>
+
+  <div class=charts>
+    <div class=panel>
+      <h2>Share blocked</h2>
+      <div class=hero id=share>0 %</div>
+      <div class=meter><i id=meter-blocked class=bad-fill></i><i id=meter-allowed class=ok-fill></i></div>
+      <ul class=legend>
+        <li><i class=bad-fill></i> Blocked <b id=total-blocked>0</b> <span class=mut>ads, trackers and rules</span></li>
+        <li><i class=ok-fill></i> Allowed <b id=total-allowed>0</b> <span class=mut>lookups passed on</span></li>
+      </ul>
+      <div class=mut>Totals since restart. Graph: share blocked, last 24 hours.</div>
+      <div class=chart id=share-chart></div>
+    </div>
+
+    <div class=panel>
+      <h2>Board temperature</h2>
+      <div class=hero id=temperature>&mdash;</div>
+      <div class=mut>Inside the chip, not the room. Last 24 hours.</div>
+      <div class=chart id=temperature-chart></div>
+    </div>
+  </div>
+
+  <div class=cards id=system-cards></div>
+
+  <h2>Recently blocked</h2>
+  <div class=mut>A site or app broken? Find its domain here and allow it. Cleared on reboot.</div>
+  <div class=tw><table id=recent-table>
+    <thead><tr><th>Domain</th><th>Device</th><th>Times</th><th>Ago</th><th></th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+</section>
+
+
+<!-- ============================ DEVICES ============================= -->
+<section id=t-devices>
+  <div id=device-list>
+    <h2>Groups</h2>
+    <div class=mut>Pick each device's group below. Set what a group may do under Rules.</div>
+    <div class=row>
+      <input id=group-name maxlength=24 placeholder="Kids" aria-label="New group name">
+      <button class=go id=add-group>Add group</button>
+    </div>
+    <div class=tw><table id=group-table><tbody></tbody></table></div>
+
+    <h2>Devices</h2>
+    <div class=mut>Open a device to see what it looked up.</div>
+    <div class=tw><table id=device-table>
+      <thead><tr><th>Device</th><th>Group</th><th>MAC</th><th>Blocked</th><th>Allowed</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </div>
+
+  <div id=device-detail hidden>
+    <p><a href=#devices>&larr; All devices</a></p>
+    <h2 id=device-title></h2>
+    <div class=mut>Recent domain names only, cleared on reboot. Allow and Block apply to every device; "here" means only this one.</div>
+    <div class=row>
+      <select id=result-filter aria-label=Result>
+        <option value="">Blocked and allowed</option>
+        <option value=1>Blocked</option>
+        <option value=0>Allowed</option>
+      </select>
+    </div>
+    <div class=tw><table id=activity-table>
+      <thead><tr><th>Domain</th><th>Result</th><th>Times</th><th>Ago</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </div>
+</section>
+
+
+<!-- ============================ DOMAINS ============================= -->
+<section id=t-domains>
+  <h2>Allowed</h2>
+  <div class=mut>Never blocked, subdomains included.</div>
+  <div class=row>
+    <input id=allow-domain placeholder="example.com" aria-label="Domain to allow">
+    <button class=go id=add-allow>Allow domain</button>
+  </div>
+  <div class=tw><table id=allow-table><tbody></tbody></table></div>
+
+  <h2>Blocked by you</h2>
+  <div class=mut>Added on top of the blocklist.</div>
+  <div class=row>
+    <input id=block-domain placeholder="ads.example.com" aria-label="Domain to block">
+    <button class=go id=add-block>Block domain</button>
+  </div>
+  <div class=tw><table id=block-table><tbody></tbody></table></div>
+</section>
+
+
+<!-- ============================= RULES ============================== -->
+<section id=t-rules>
+  <h2>Add a rule</h2>
+  <div class=mut>A ban beats a block, which beats an allow. Rules stay on while blocking is paused.</div>
+  <div class=row>
+    <select id=rule-action aria-label=What>
+      <option value=0>Ban all internet</option>
+      <option value=1>Block a domain</option>
+      <option value=2>Allow a domain</option>
+    </select>
+    <input id=rule-domain placeholder="video.example.com" aria-label=Domain hidden>
+    for
+    <select id=rule-target aria-label="Group or device"></select>
+  </div>
+  <!-- one line per control group, without the row wrapper -->
+    <select id=rule-when aria-label=When>
+      <option value=always>always</option>
+      <option value=3600>for 1 hour</option>
+      <option value=86400>for 1 day</option>
+      <option value=604800>for 1 week</option>
+      <option value=2592000>for 30 days</option>
+      <option value=week>weekly hours</option>
+      <option value=dates>between dates</option>
+    </select>
+    <span class="row days" id=rule-week hidden></span>
+    <span class=row id=rule-dates hidden>
+      from <input type=datetime-local id=rule-from aria-label=From>
+      to <input type=datetime-local id=rule-to aria-label=To>
+    </span>
+    <button class=go id=add-rule>Add rule</button>
+  <div class=tw><table id=rule-table>
+    <thead><tr><th>Rule</th><th>Who</th><th>When</th><th>Now</th><th></th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+
+  <div class=panel>
+    <h2>Clock</h2>
+    <p>Weekly hours need your time zone. Board time: <span id=board-time>&mdash;</span></p>
+    <div class=row>
+      <select id=time-zone aria-label="Time zone"></select>
+      <button id=save-zone>Save time zone</button>
+    </div>
+  </div>
+</section>
+
+
+<!-- ============================ SETTINGS ============================ -->
+<section id=t-settings>
+  <div class="panel warning" role=alert>
+    <h2>⚠️ Advanced settings</h2>
+    <div>A wrong change here can stop the blocker, or your internet names, working.</div>
+    <div>Not sure? Leave it as it is.</div>
+  </div>
+
+  <div class=panel>
+    <h2>Upload blocklist</h2>
+    <p>Build <code>blocklist.bin</code> with <code>tools/build_blocklist.py</code>. No USB needed.</p>
+    <p class=risk>Risk: a bad list can block sites you need.</p>
+    <form id=list-form class=row>
+      <input type=file id=list-file accept=.bin>
+      <button>Upload blocklist</button>
+      <span id=list-message class=mut></span>
+    </form>
+  </div>
+
+  <div class=panel>
+    <h2>Automatic blocklist update</h2>
+    <p>Downloads a prebuilt <code>blocklist.bin</code> on a schedule. Last: <span id=update-status>&mdash;</span></p>
+    <p class=risk>Risk: only use an address you trust.</p>
+    <div class=row>
+      <input id=update-url placeholder="https://host/blocklist.bin" aria-label="Update URL">
+      every <input id=update-hours size=3 value=24 aria-label=Hours>h
+      <button id=save-update>Save</button>
+      <button id=fetch-now>Fetch now</button>
+    </div>
+  </div>
+
+  <div class=panel>
+    <h2>Upstream DNS</h2>
+    <p>Who answers the lookups this board does not block.</p>
+    <p class=risk>Risk: a wrong address stops every website loading.</p>
+    <ul>
+      <li><b>Quad9</b> (default): also blocks known malware sites.</li>
+      <li><b>Cloudflare</b>: fast, filters nothing.</li>
+      <li><b>AdGuard</b>: also blocks ads itself; your Allow list cannot undo that.</li>
+      <li><b>Router's DNS</b>: whatever your router or internet provider uses.</li>
+    </ul>
+    <div class=row>
+      <input id=dns-ip placeholder="9.9.9.9" size=16 aria-label="Upstream DNS address">
+      <button id=save-dns>Save</button>
+      <span id=dns-source class=mut></span>
+    </div>
+    <div class=row>
+      <button data-dns-mode=reset>Quad9 (default)</button>
+      <button data-dns-ip=1.1.1.1>Cloudflare</button>
+      <button data-dns-ip=94.140.14.14>AdGuard</button>
+      <button data-dns-mode=router>Use router's DNS</button>
+    </div>
+  </div>
+
+  <div class=panel>
+    <h2>Firmware update</h2>
+    <p>Upload <code>.pio/build/&lt;env&gt;/firmware.bin</code>. First tap the board's BOOT button once
+       (marked B on XIAO, beside the USB plug; do not hold). Then click Flash firmware within 5 minutes.</p>
+    <p class=risk>Risk: a wrong file can leave the board needing a USB cable.</p>
+    <form id=firmware-form class=row>
+      <input type=file id=firmware-file accept=.bin>
+      <button>Flash firmware</button>
+      <span id=firmware-message class=mut></span>
+    </form>
+  </div>
+
+  <div class=panel>
+    <h2>WiFi</h2>
+    <p>Forgets this network and reopens the setup page. The admin password stays.</p>
+    <p class=risk>Risk: your home loses internet names until setup is finished.</p>
+    <button class=danger id=forget-wifi>Forget WiFi</button>
+  </div>
+</section>
+</main>
+
+<!-- app.js -->
+</body>
+</html>

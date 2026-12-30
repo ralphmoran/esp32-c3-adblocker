@@ -1,26 +1,37 @@
-"""Compresses the dashboard page (src/page.h) into a byte array at build time.
+"""Builds the dashboard (web/) into a compressed byte array at build time.
 
-src/page.h stays the file to edit; browsers unpack the result themselves.
+Edit web/index.html, web/style.css and web/app.js; browsers unpack the result.
 Used by PlatformIO as a pre-build script; also importable for its tests.
 """
 import gzip
 import os
 
-START, END = 'R"HTML(', ')HTML"'
+
+def page(web_dir):
+    """index.html with the stylesheet and script put where their markers are."""
+    def read(name):
+        with open(os.path.join(web_dir, name), encoding="utf-8") as f:
+            return f.read()
+
+    html = read("index.html")
+    for name, tag in (("style.css", "style"), ("app.js", "script")):
+        marker = "<!-- %s -->" % name
+        if html.count(marker) != 1:
+            raise ValueError("index.html needs exactly one " + marker)
+        html = html.replace(marker, "<%s>\n%s</%s>" % (tag, read(name), tag))
+    return html
 
 
-def header(source):
-    """The generated header for the page embedded in `source`."""
-    html = source[source.index(START) + len(START):source.index(END)]
+def header(html):
+    """The generated C header holding `html`, compressed."""
     data = gzip.compress(html.encode("utf-8"), 9, mtime=0)      # same input, same bytes
-    return ("// Generated from src/page.h by tools/gzip_page.py. Do not edit.\n"
+    return ("// Generated from web/ by tools/gzip_page.py. Do not edit.\n"
             "#pragma once\n"
             "static const uint8_t PAGE_GZ[] PROGMEM = {" + ",".join(map(str, data)) + "};\n")
 
 
-def generate(source_path, out_dir):
-    with open(source_path, encoding="utf-8") as f:
-        text = header(f.read())
+def generate(web_dir, out_dir):
+    text = header(page(web_dir))
     out = os.path.join(out_dir, "page_gz.h")
     os.makedirs(out_dir, exist_ok=True)
     if os.path.exists(out):
@@ -37,5 +48,5 @@ except NameError:
     pass
 else:
     _out = os.path.join(env.subst("$BUILD_DIR"), "generated")   # noqa: F821
-    generate(os.path.join(env.subst("$PROJECT_DIR"), "src", "page.h"), _out)  # noqa: F821
+    generate(os.path.join(env.subst("$PROJECT_DIR"), "web"), _out)  # noqa: F821
     env.Append(CPPPATH=[_out])                                  # noqa: F821

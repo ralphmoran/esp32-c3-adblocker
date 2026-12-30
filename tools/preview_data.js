@@ -1,0 +1,26 @@
+// Sample answers for tools/preview_page.py, so the dashboard runs without a board.
+const sample = {
+  '/stats.json': {
+    ip: '192.168.1.60', blocked: 1240, allowed: 4310, domains: 251177, rssi: -50, temp: 41.5, heap: 64000,
+    uptime: '1d 2h 5m', up: 93900, dns: '9.9.9.9', dnsSource: 'built-in', blocking: true,
+    clock: 'Tue 09:15', clockSet: true, tz: 'PST8PDT,M3.2.0,M11.1.0',
+    clients: [
+      { ip: '192.168.1.20', name: 'Kid iPad', mac: '02:00:00:00:00:01', blocked: 320, allowed: 900, banned: false, group: 1, ruled: true },
+      { ip: '192.168.1.21', name: '', mac: '02:00:00:00:00:02', blocked: 90, allowed: 700, banned: false, group: 0, ruled: false },
+    ],
+    groups: [{ id: 1, name: 'Kids' }],
+    rules: [{ id: 1, a: 0, g: 1, mac: '', d: '', days: 62, start: 480, end: 1080, from: 0, until: 0, on: true }],
+    custom: ['ads.example.com'], allow: ['school.example'],
+    recent: [{ d: 'tracker.example.net', ip: '192.168.1.20', b: 1, n: 3, ago: 12 }],
+  },
+  '/queries.json': [{ d: 'video.example.com', ip: '192.168.1.20', b: 0, n: 2, ago: 40 }],
+  '/history.json': {
+    step: 300, age: 20,
+    points: Array.from({ length: 288 }, (_, i) =>
+      [400 + Math.round(30 * Math.sin(i / 30)), 20 + Math.round(15 * Math.sin(i / 17) + 15), 80]),
+  },
+};
+window.fetch = async url => {
+  const body = sample[url.split('?')[0]];
+  return { ok: true, json: async () => body, text: async () => 'ok' };
+};

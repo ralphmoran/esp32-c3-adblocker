@@ -1,0 +1,534 @@
+// The dashboard's behaviour. It reads /stats.json every 3 seconds and redraws.
+// Every change is a request such as /allow?d=example.com (see main.cpp).
+
+// ============================== settings ==============================
+const REFRESH_MS = 3000;
+const HISTORY_REFRESH_MS = 60000;
+const ROWS_PER_PAGE = 10;
+// The board refuses changes without this header, which other websites cannot send.
+const HEADERS = { 'X-Requested-With': 'c3-adblock' };
+// Time zones offered: [label, the board's spelling, the browser's name].
+const ZONES = [
+  ['US Eastern', 'EST5EDT,M3.2.0,M11.1.0', 'America/New_York'],
+  ['US Central', 'CST6CDT,M3.2.0,M11.1.0', 'America/Chicago'],
+  ['US Mountain', 'MST7MDT,M3.2.0,M11.1.0', 'America/Denver'],
+  ['US Arizona', 'MST7', 'America/Phoenix'],
+  ['US Pacific', 'PST8PDT,M3.2.0,M11.1.0', 'America/Los_Angeles'],
+  ['Alaska', 'AKST9AKDT,M3.2.0,M11.1.0', 'America/Anchorage'],
+  ['Hawaii', 'HST10', 'Pacific/Honolulu'],
+  ['Atlantic', 'AST4ADT,M3.2.0,M11.1.0', 'America/Halifax'],
+  ['Mexico City', 'CST6', 'America/Mexico_City'],
+  ['Bogota, Lima', '<-05>5', 'America/Bogota'],
+  ['Sao Paulo, Buenos Aires', '<-03>3', 'America/Sao_Paulo'],
+  ['UTC', 'UTC0', 'UTC'],
+  ['UK, Ireland', 'GMT0BST,M3.5.0/1,M10.5.0', 'Europe/London'],
+  ['Central Europe', 'CET-1CEST,M3.5.0,M10.5.0/3', 'Europe/Paris'],
+  ['Eastern Europe', 'EET-2EEST,M3.5.0/3,M10.5.0/4', 'Europe/Athens'],
+  ['India', 'IST-5:30', 'Asia/Kolkata'],
+  ['China', 'CST-8', 'Asia/Shanghai'],
+  ['Japan', 'JST-9', 'Asia/Tokyo'],
+  ['Sydney', 'AEST-10AEDT,M10.1.0,M4.1.0/3', 'Australia/Sydney'],
+];
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const BAN = 0, BLOCK = 1;            // rule actions; 2 is allow
+
+// ============================== helpers ===============================
+const $ = id => document.getElementById(id);
+const number = n => n.toLocaleString();
+const escapes = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+// Anything that came from the network goes through esc() before it becomes HTML.
+const esc = s => String(s).replace(/[&<>"']/g, c => escapes[c]);
+const query = encodeURIComponent;
+
+// How long ago, in the largest whole unit: 45s, 3m, 2h, 5d, 2w, 1mo.
+function ago(seconds) {
+  const units = [[2592000, 'mo'], [604800, 'w'], [86400, 'd'], [3600, 'h'], [60, 'm']];
+  const unit = units.find(u => seconds >= u[0]);
+  return unit ? Math.floor(seconds / unit[0]) + unit[1] : seconds + 's';
+}
+const dateText = epoch => new Date(epoch * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+// ============================== requests ==============================
+// Runs work with its controls disabled, so nothing can be started twice.
+async function busy(controls, work) {
+  controls.forEach(c => c.disabled = true);
+  try { await work(); } finally { controls.forEach(c => c.disabled = false); }
+}
+
+// Every change goes through here. Tables redraw while a request runs, which
+// would re-enable their buttons, so a URL still in flight is also refused.
+const inFlight = new Set();
+async function act(url, button) {
+  if (inFlight.has(url)) return;
+  inFlight.add(url);
+  await busy([button], async () => {
+    try {
+      const response = await fetch(url, { headers: HEADERS });
+      if (!response.ok) alert('✗ ' + await response.text());
+      await load();
+    } finally {
+      inFlight.delete(url);
+    }
+  });
+}
+const actionButton = (url, label) => `<button data-u="${esc(url)}">${label}</button>`;
+// Any element with data-u="/some/url" performs that change when clicked.
+document.addEventListener('click', e => {
+  const url = e.target.dataset.u;
+  if (url) act(url, e.target);
+});
+function onClick(id, handler) {
+  $(id).addEventListener('click', e => handler(e.target));
+}
+
+// ============================== tables ================================
+const pages = {};
+// Draws one page of rows; Prev/Next appear only when there is more than one page.
+function showRows(id, rows, emptyText) {
+  const table = $(id);
+  // Redrawing would close an open drop-down inside the table.
+  if (table.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return;
+
+  const last = Math.max(0, Math.ceil(rows.length / ROWS_PER_PAGE) - 1);
+  const page = pages[id] = Math.min(pages[id] || 0, last);
+  table.tBodies[0].innerHTML =
+    rows.slice(page * ROWS_PER_PAGE, (page + 1) * ROWS_PER_PAGE).join('') || `<tr><td class=mut>${emptyText}</td></tr>`;
+
+  let bar = $(id + '-pager');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = id + '-pager';
+    bar.className = 'pager';
+    table.after(bar);
+    bar.onclick = e => {
+      const step = Number(e.target.dataset.step);
+      if (step) { pages[id] += step; load(); }
+    };
+  }
+  const html = !last ? '' :
+    `<button data-step=-1 ${page ? '' : 'disabled'}>Prev</button>
+     <span class=mut>${page + 1} / ${last + 1} (${rows.length})</span>
+     <button data-step=1 ${page < last ? '' : 'disabled'}>Next</button>`;
+  if (bar.dataset.html !== html) { bar.dataset.html = html; bar.innerHTML = html; }
+}
+
+// The latest /stats.json answer, shared by the drawing functions below.
+let stats = { clients: [], groups: [], rules: [] };
+const deviceName = device => device.name || device.ip;
+
+// ============================== graphs ================================
+// A small line graph. points: [{time, value}], value null = nothing to show.
+function drawGraph(id, points, { min, max, unit }) {
+  const box = $(id);
+  const known = points.filter(p => p.value !== null);
+  if (known.length < 2) {
+    box.innerHTML = '<div class=mut>The graph starts after about 10 minutes.</div>';
+    return;
+  }
+  const W = 420, H = 130, LEFT = 30, RIGHT = 8, TOP = 8, BOTTOM = 16;
+  const low = min ?? Math.floor(Math.min(...known.map(p => p.value)) - 2);
+  const high = max ?? Math.ceil(Math.max(...known.map(p => p.value)) + 2);
+  const start = points[0].time, end = points[points.length - 1].time;
+  const x = time => LEFT + (W - LEFT - RIGHT) * (time - start) / (end - start || 1);
+  const y = value => TOP + (H - TOP - BOTTOM) * (1 - (value - low) / (high - low || 1));
+  const clock = time => new Date(time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+  let path = '', drawing = false;
+  for (const p of points) {
+    if (p.value === null) { drawing = false; continue; }
+    path += (drawing ? 'L' : 'M') + x(p.time).toFixed(1) + ' ' + y(p.value).toFixed(1);
+    drawing = true;
+  }
+  const gridLines = [low, (low + high) / 2, high].map(v =>
+    `<line class=grid x1=${LEFT} x2=${W - RIGHT} y1=${y(v)} y2=${y(v)} />
+     <text x=${LEFT - 4} y=${y(v) + 3} text-anchor=end>${Math.round(v)}</text>`).join('');
+  const latest = known[known.length - 1];
+  const describe = p => `${clock(p.time)}: ${p.value.toFixed(1)} ${unit}`;
+
+  box.innerHTML =
+    `<svg viewBox="0 0 ${W} ${H}" role=img aria-label="Latest ${describe(latest)}">
+       ${gridLines}
+       <path class=series d="${path}" />
+       <circle class=dot r=4 cx=${x(latest.time)} cy=${y(latest.value)} />
+       <text x=${LEFT} y=${H - 3}>${clock(start)}</text>
+       <text x=${W - RIGHT} y=${H - 3} text-anchor=end>${clock(end)}</text>
+     </svg>
+     <div class="mut readout">Point at the graph to read a value.</div>`;
+
+  // Hover or touch: move the dot to the nearest point and say what it is.
+  const svg = box.querySelector('svg');
+  svg.onpointermove = e => {
+    const area = svg.getBoundingClientRect();
+    const at = (e.clientX - area.left) * W / area.width;
+    const nearest = known.reduce((a, b) => Math.abs(x(b.time) - at) < Math.abs(x(a.time) - at) ? b : a);
+    const dot = svg.querySelector('.dot');
+    dot.setAttribute('cx', x(nearest.time));
+    dot.setAttribute('cy', y(nearest.value));
+    box.querySelector('.readout').textContent = describe(nearest);
+  };
+}
+
+let historyLoaded = 0;
+// /history.json: {step, age, points: [[temperature x10, blocked, allowed], ...]}
+async function loadGraphs() {
+  if (Date.now() - historyLoaded < HISTORY_REFRESH_MS) return;
+  const history = await (await fetch('/history.json')).json();
+  historyLoaded = Date.now();
+  const newest = Date.now() - history.age * 1000;
+  const timeOf = i => newest - (history.points.length - 1 - i) * history.step * 1000;
+
+  drawGraph('temperature-chart', history.points.map((p, i) => ({ time: timeOf(i), value: p[0] / 10 })), { unit: '°C' });
+  drawGraph('share-chart', history.points.map((p, i) => ({
+    time: timeOf(i),
+    value: p[1] + p[2] ? 100 * p[1] / (p[1] + p[2]) : null,
+  })), { min: 0, max: 100, unit: '% blocked' });
+}
+
+// ============================== overview ==============================
+function drawOverview() {
+  const on = stats.blocking !== false;
+  $('blockstate').dataset.on = on ? '1' : '0';
+  $('blockdot').textContent = on ? '🛡️' : '⏸️';
+  $('blockbar').classList.toggle('paused', !on);
+  $('blockstate').textContent = on ? 'Blocking active' : stats.resumeIn > 0 ? `Paused — resumes in ${stats.resumeIn}s` : 'Paused';
+  $('pause-button').textContent = on ? 'Pause' : 'Resume';
+  $('pause-length').hidden = !on;
+
+  const total = stats.blocked + stats.allowed || 1;
+  const share = 100 * stats.blocked / total;
+  $('share').textContent = share.toFixed(1) + ' %';
+  $('meter-blocked').style.width = share + '%';
+  $('meter-allowed').style.width = (stats.blocked + stats.allowed ? 100 - share : 0) + '%';
+  $('total-blocked').textContent = number(stats.blocked);
+  $('total-allowed').textContent = number(stats.allowed);
+  $('temperature').textContent = stats.temp + ' °C';
+
+  const cards = [
+    ['Blocklist domains', number(stats.domains)],
+    ['Devices', stats.clients.length],
+    ['WiFi', stats.rssi + ' dBm'],
+    ['Free RAM', Math.round(stats.heap / 1024) + ' KB'],
+    ['Uptime', stats.uptime],
+    ['Started', dateText(Date.now() / 1000 - stats.up)],
+  ];
+  $('system-cards').innerHTML = cards.map(([label, value]) =>
+    `<div class=card><div class=v>${value}</div><div class=l>${label}</div></div>`).join('');
+
+  const names = Object.fromEntries(stats.clients.map(c => [c.ip, deviceName(c)]));
+  showRows('recent-table', stats.recent.sort((a, b) => a.ago - b.ago).map(r =>
+    `<tr><td>${esc(r.d)}</td><td>${esc(names[r.ip] || r.ip)}</td><td>${r.n}</td><td>${ago(r.ago)}</td>
+     <td class=end>${actionButton('/allow?d=' + query(r.d), 'Allow')}</td></tr>`), 'nothing blocked yet');
+}
+
+$('pause-button').onclick = e =>
+  act($('blockstate').dataset.on === '1' ? '/pause?s=' + $('pause-length').value : '/resume', e.target);
+
+// ============================== devices ===============================
+function drawDevices() {
+  const groupOptions = selected => '<option value=0>No group</option>' +
+    stats.groups.map(g => `<option value=${g.id}${g.id === selected ? ' selected' : ''}>${esc(g.name)}</option>`).join('');
+
+  showRows('group-table', stats.groups.map(g =>
+    `<tr><td>${esc(g.name)}</td><td class=mut>${stats.clients.filter(c => c.group === g.id).length} seen</td>
+     <td class=end><button data-group=${g.id} data-name="${esc(g.name)}">remove</button></td></tr>`), 'no groups yet');
+
+  const busiest = [...stats.clients].sort((a, b) => (b.blocked + b.allowed) - (a.blocked + a.allowed));
+  showRows('device-table', busiest.map(c => {
+    const title = c.name ? `${esc(c.name)}<br><span class=mut>${c.ip}</span>` : c.ip;
+    const tag = c.banned ? ' <span class=tag>BANNED</span>' : c.ruled ? ' <span class=tag>BLOCKED BY RULE</span>' : '';
+    return `<tr><td>${title}${tag}</td>
+      <td><select data-mac="${c.mac}" aria-label=Group>${groupOptions(c.group)}</select></td>
+      <td>${c.mac}</td>
+      <td class=b>${number(c.blocked)}</td>
+      <td class=a>${number(c.allowed)}</td>
+      <td class=end>
+        <a class=btn href="#devices/${c.ip}">Activity</a>
+        <button class=ban data-u="/ban?ip=${c.ip}">${c.banned ? 'Unban' : 'Ban'}</button>
+        <button data-rename="${c.mac}" data-name="${esc(c.name)}">Name</button>
+      </td></tr>`;
+  }), 'no devices yet');
+}
+
+// "#devices/192.168.4.20" opens one device.
+const openDevice = () => (location.hash.match(/^#devices\/([0-9.]+)$/) || [])[1];
+
+const covers = (rule, domain) => domain === rule || domain.endsWith('.' + rule);
+// What can be done about one lookup. A lookup stopped by a rule offers to lift
+// that rule, because "Allow" would not override it.
+function lookupActions(lookup, device) {
+  const active = stats.rules.filter(r => r.on && (r.g ? r.g === device.group : r.mac === device.mac));
+  if (lookup.b && active.some(r => r.a === BAN)) return '<a class=btn href=#rules>Banned by a rule</a>';
+  const hit = active.find(r => r.a === BLOCK && covers(r.d, lookup.d));
+  if (hit) return actionButton('/rule?del=' + hit.id, hit.g ? 'Unblock for group' : 'Unblock here');
+
+  let html = actionButton((lookup.b ? '/allow' : '/addblock') + '?d=' + query(lookup.d), lookup.b ? 'Allow' : 'Block');
+  if (!lookup.b && device.mac) {
+    html += ' ' + actionButton(ruleUrl(BLOCK, lookup.d, 'mac=' + device.mac), 'Block here');
+    if (device.group) html += ' ' + actionButton(ruleUrl(BLOCK, lookup.d, 'g=' + device.group), 'Block for group');
+  }
+  return html;
+}
+
+async function drawActivity() {
+  const ip = openDevice();
+  if (!ip) return;
+  const lookups = await (await fetch('/queries.json')).json();
+  const device = stats.clients.find(c => c.ip === ip) || {};
+  $('device-title').textContent = device.name ? `${device.name} (${ip})` : ip;
+
+  const wanted = $('result-filter').value;
+  showRows('activity-table', lookups
+    .filter(e => e.ip === ip && (wanted === '' || String(e.b ? 1 : 0) === wanted))
+    .sort((a, b) => a.ago - b.ago)
+    .map(e => `<tr><td>${esc(e.d)}</td><td class=${e.b ? 'b' : 'a'}>${e.b ? 'Blocked' : 'Allowed'}</td>
+      <td>${e.n}</td><td>${ago(e.ago)}</td><td class=end>${lookupActions(e, device)}</td></tr>`), 'no recent lookups');
+}
+$('result-filter').onchange = () => { pages['activity-table'] = 0; load(); };
+
+$('add-group').onclick = e => {
+  const name = $('group-name').value.trim();
+  if (!name) return;
+  act('/group?name=' + query(name), e.target);
+  $('group-name').value = '';
+};
+$('device-table').addEventListener('change', e => {
+  if (!e.target.dataset.mac) return;
+  e.target.blur();
+  act(`/assign?mac=${e.target.dataset.mac}&g=${e.target.value}`, e.target);
+});
+onClick('device-table', button => {
+  const mac = button.dataset.rename;
+  if (!mac) return;
+  const name = prompt('Device name (empty to remove)', button.dataset.name);
+  if (name !== null) act(`/name?mac=${query(mac)}&n=${query(name)}`, button);
+});
+onClick('group-table', button => {
+  const id = button.dataset.group;
+  if (id && confirm(`Remove group "${button.dataset.name}" and its rules?`)) act('/group?del=' + id, button);
+});
+
+// ============================== domains ===============================
+function drawDomains() {
+  const row = (domain, url) => `<tr><td>${esc(domain)}</td><td class=end>${actionButton(url + query(domain), 'remove')}</td></tr>`;
+  showRows('allow-table', stats.allow.map(d => row(d, '/unallow?d=')), 'none yet');
+  showRows('block-table', stats.custom.map(d => row(d, '/unblock?d=')), 'none yet');
+}
+function addDomain(inputId, url, button) {
+  const domain = $(inputId).value.trim();
+  if (!domain) return;
+  act(url + query(domain), button);
+  $(inputId).value = '';
+}
+$('add-allow').onclick = e => addDomain('allow-domain', '/allow?d=', e.target);
+$('add-block').onclick = e => addDomain('block-domain', '/addblock?d=', e.target);
+
+// =============================== rules ================================
+// target is "g=<group id>" or "mac=<address>".
+const ruleUrl = (action, domain, target) => `/rule?a=${action}&d=${query(domain)}&${target}`;
+const ruleName = r => r.a === BAN ? 'Ban all internet' : (r.a === BLOCK ? 'Block ' : 'Allow ') + r.d;
+function targetName(rule) {
+  if (rule.g) return 'Group: ' + ((stats.groups.find(g => g.id === rule.g) || {}).name || rule.g);
+  const device = stats.clients.find(c => c.mac === rule.mac);
+  return device ? deviceName(device) : rule.mac;
+}
+const clockText = minutes => String(minutes / 60 | 0).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
+function whenText(r) {
+  const parts = [];
+  if (r.days) {
+    const days = DAYS.filter((_, i) => r.days >> i & 1).join(' ');
+    parts.push(days + (r.start === r.end ? ', all day' : `, ${clockText(r.start)}–${clockText(r.end)}`));
+  }
+  if (r.from) parts.push('from ' + dateText(r.from));
+  if (r.until) parts.push('until ' + dateText(r.until));
+  return parts.join(', ') || 'always';
+}
+const ruleState = r => r.on ? 'on' : r.until && r.until * 1000 < Date.now() ? 'ended' : 'waiting';
+
+function drawRules() {
+  showRows('rule-table', stats.rules.map(r =>
+    `<tr><td>${esc(ruleName(r))}</td><td>${esc(targetName(r))}</td><td>${esc(whenText(r))}</td>
+     <td class=${r.on ? 'b' : 'mut'}>${ruleState(r)}</td>
+     <td class=end>${actionButton('/rule?del=' + r.id, 'remove')}</td></tr>`), 'no rules yet');
+
+  const options =
+    stats.groups.map(g => `<option value="g=${g.id}">Group: ${esc(g.name)}</option>`).join('') +
+    stats.clients.filter(c => c.mac !== '00:00:00:00:00:00')
+      .map(c => `<option value="mac=${c.mac}">${esc(deviceName(c))}</option>`).join('');
+  const target = $('rule-target');
+  if (document.activeElement !== target && target.dataset.html !== options) {
+    const chosen = target.value;
+    target.dataset.html = options;
+    target.innerHTML = options;
+    if (chosen) target.value = chosen;
+  }
+
+  // A board that does not know the time takes it from this browser.
+  if (stats.clockSet === false) fetch('/time?t=' + Math.floor(Date.now() / 1000), { headers: HEADERS });
+  $('board-time').textContent = stats.clock || (stats.clockSet ? 'choose a time zone below' : 'not known yet');
+  const zone = $('time-zone');
+  if (document.activeElement !== zone && !zone.dataset.picked) zone.value = stats.tz || browserZone();
+}
+
+function browserZone() {
+  const name = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return (ZONES.find(z => z[2] === name) || ZONES.find(z => z[2] === 'UTC'))[1];
+}
+$('time-zone').innerHTML = ZONES.map(z => `<option value="${esc(z[1])}">${z[0]}</option>`).join('');
+$('time-zone').onchange = e => e.target.dataset.picked = 1;
+$('save-zone').onclick = e => {
+  delete $('time-zone').dataset.picked;
+  act('/timezone?tz=' + query($('time-zone').value), e.target);
+};
+
+$('rule-week').innerHTML =
+  DAYS.map((day, i) => `<label><input type=checkbox value=${i} ${i > 0 && i < 6 ? 'checked' : ''}>${day}</label>`).join('') +
+  '<input type=time id=rule-start value="08:00" aria-label="Start time">to<input type=time id=rule-end value="18:00" aria-label="End time">';
+$('rule-action').onchange = () => $('rule-domain').hidden = Number($('rule-action').value) === BAN;
+$('rule-when').onchange = () => {
+  $('rule-week').hidden = $('rule-when').value !== 'week';
+  $('rule-dates').hidden = $('rule-when').value !== 'dates';
+};
+
+const minutesOf = text => { const [h, m] = text.split(':'); return h * 60 + Number(m); };
+const epochOf = text => text ? Math.floor(new Date(text).getTime() / 1000) : 0;
+// The "when" part of the request, or null if the form is incomplete.
+function whenQuery() {
+  const when = $('rule-when').value;
+  if (when === 'always') return '';
+  if (when === 'week') {
+    const days = [...$('rule-week').querySelectorAll(':checked')].reduce((sum, box) => sum | 1 << box.value, 0);
+    const start = $('rule-start').value, end = $('rule-end').value;
+    return days && start && end ? `&days=${days}&start=${minutesOf(start)}&end=${minutesOf(end)}` : null;
+  }
+  if (when === 'dates') {
+    const from = $('rule-from').value, to = $('rule-to').value;
+    return from || to ? `&from=${epochOf(from)}&until=${epochOf(to)}` : null;
+  }
+  return '&until=' + (Math.floor(Date.now() / 1000) + Number(when));     // "for 1 week"
+}
+$('add-rule').onclick = e => {
+  const action = Number($('rule-action').value);
+  const domain = action === BAN ? '' : $('rule-domain').value.trim();
+  const target = $('rule-target').value;
+  const when = whenQuery();
+  if (!target) return alert('No device or group yet.');
+  if (action !== BAN && !domain) return alert('Enter a domain.');
+  if (when === null) return alert('Pick the days and times, or a date.');
+  act(ruleUrl(action, domain, target) + when, e.target);
+  $('rule-domain').value = '';
+};
+
+// ============================== settings ==============================
+// Fields are only refreshed while the user is not typing in them.
+const fill = (id, value) => { if (document.activeElement !== $(id)) $(id).value = value; };
+function drawSettings() {
+  fill('update-url', stats.upurl || '');
+  fill('update-hours', stats.upiv || 24);
+  fill('dns-ip', stats.dns || '');
+  $('dns-source').textContent = stats.dnsSource || '';
+  $('update-status').textContent = stats.upstat || '—';
+}
+
+$('save-update').onclick = e =>
+  act(`/setupdate?u=${query($('update-url').value.trim())}&h=${parseInt($('update-hours').value) || 24}`, e.target);
+$('fetch-now').onclick = e => { $('update-status').textContent = 'fetching...'; act('/fetchnow', e.target); };
+
+function changeDns(url, button) {
+  if (confirm('Change who answers lookups for the whole house?')) act(url, button);
+}
+$('save-dns').onclick = e => {
+  const ip = $('dns-ip').value.trim();
+  if (ip) changeDns('/setdns?ip=' + query(ip), e.target);
+};
+document.querySelectorAll('[data-dns-ip]').forEach(b => b.onclick = () => changeDns('/setdns?ip=' + b.dataset.dnsIp, b));
+document.querySelectorAll('[data-dns-mode]').forEach(b => b.onclick = () => changeDns(`/setdns?${b.dataset.dnsMode}=1`, b));
+
+$('forget-wifi').onclick = e => {
+  if (!confirm('Forget saved WiFi and reboot into the setup portal?')) return;
+  const button = e.target;
+  button.disabled = true;
+  fetch('/forgetwifi', { headers: HEADERS }).then(r => r.text()).then(text => alert(text), () => button.disabled = false);
+};
+
+// Sends the chosen file to url and reports into the message element.
+async function upload(form, fileId, messageId, url, verb, done) {
+  const file = $(fileId).files[0];
+  if (!file) return;
+  const message = $(messageId);
+  message.textContent = `${verb} ${(file.size / 1048576).toFixed(2)} MB...`;
+  const data = new FormData();
+  data.append('f', file);
+  await busy([...form.querySelectorAll('input, button')], async () => {
+    let response = null;
+    try { response = await fetch(url, { method: 'POST', headers: HEADERS, body: data }); }
+    catch (_) { /* the board may restart before it answers */ }
+    await done(response, message);
+  });
+}
+$('list-form').onsubmit = e => {
+  e.preventDefault();
+  upload(e.target, 'list-file', 'list-message', '/upload', 'uploading', async (response, message) => {
+    message.textContent = !response ? '✗ upload failed' : response.ok ? '✓ updated' : '✗ ' + await response.text();
+    $('list-file').value = '';
+    setTimeout(load, 600);
+  });
+};
+$('firmware-form').onsubmit = e => {
+  e.preventDefault();
+  upload(e.target, 'firmware-file', 'firmware-message', '/update', 'flashing', async (response, message) => {
+    if (response && !response.ok) message.textContent = '✗ ' + await response.text();
+    else await waitForRestart(message);
+  });
+};
+// Waits for the board to return; a fresh uptime proves it really restarted.
+async function waitForRestart(message) {
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  message.textContent = '✓ rebooting, about 15s...';
+  await sleep(8000);
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      const after = await (await fetch('/stats.json', { signal: AbortSignal.timeout(3000) })).json();
+      message.textContent = after.up < 60 ? '✓ update installed, board is back' : '✗ board did not restart; not installed';
+      $('firmware-form').reset();
+      return;
+    } catch (_) {
+      await sleep(2000);
+    }
+  }
+  message.textContent = '✗ board not back; check power, then reload';
+}
+
+// ======================= navigation and refresh =======================
+// One tab per URL hash, so a reload stays where you were.
+function showTab() {
+  const links = [...document.querySelectorAll('nav a')];
+  let wanted = location.hash.slice(1).split('/')[0];
+  if (!links.some(a => a.hash === '#' + wanted)) wanted = 'overview';
+  links.forEach(a => a.classList.toggle('on', a.hash === '#' + wanted));
+  document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === 't-' + wanted));
+  $('device-list').hidden = !!openDevice();
+  $('device-detail').hidden = !openDevice();
+  pages['activity-table'] = 0;
+  $('activity-table').tBodies[0].innerHTML = '';
+  $('device-title').textContent = '';
+}
+
+async function load() {
+  stats = await (await fetch('/stats.json')).json();
+  $('host').textContent = stats.ip;
+  drawOverview();
+  drawDevices();
+  drawDomains();
+  drawRules();
+  drawSettings();
+  await drawActivity();
+  await loadGraphs();
+}
+function refresh() {
+  load().then(() => $('offline').style.display = 'none', () => $('offline').style.display = 'block');
+}
+
+addEventListener('hashchange', () => { showTab(); refresh(); });
+showTab();
+refresh();
+setInterval(refresh, REFRESH_MS);

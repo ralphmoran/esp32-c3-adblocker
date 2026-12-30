@@ -35,6 +35,7 @@
 #include "domain_rules.h"      // domain/name validation + recent-blocked ring
 #include "dns_rules.h"         // queries waiting for the upstream reply
 #include <sys/time.h>
+#include "history.h"           // graph samples
 #include "group_rules.h"       // device groups and per-device blocks
 
 // ---- config ----
@@ -375,6 +376,14 @@ static bool savePolicy() {                     // web side only; replaced atomic
   return whole && LittleFS.rename("/policy.new", POLICY_PATH);
 }
 
+// ---------- history for the graphs ----------
+#ifndef HISTORY_LEN
+#define HISTORY_LEN 288               // 24 hours of 5-minute samples, under 2 KB
+#endif
+static const uint32_t HISTORY_STEP_S = 300;
+static History<HISTORY_LEN> history;  // RAM only: starts empty after a restart
+static uint32_t sampledAtMs = 0;
+
 // ---------- clock ----------
 // Schedules need the time of day. The router is asked first, then public servers;
 // a signed-in browser fills in if none answers. The chosen zone localises it.
@@ -665,7 +674,7 @@ static String htmlEscape(const String& s) {
   return o;
 }
 
-#include "page_gz.h"   // dashboard, compressed from page.h at build time
+#include "page_gz.h"   // dashboard, compressed from web/ at build time
 
 // ---------- login ----------
 static const char* ADMIN_USER = "admin";
@@ -769,6 +778,31 @@ static String clockJson() {                    // call with the state lock held
   char now[12] = "";
   if (c.set && c.local) snprintf(now, sizeof(now), "%s %02u:%02u", DAY[c.day], c.minute / 60, c.minute % 60);
   return String("\"clock\":\"") + now + "\",\"clockSet\":" + (c.set ? "true" : "false") + ",\"tz\":\"" + jesc(timeZone.c_str()) + "\"";
+}
+static bool historyItem(int i, String& s) {
+  if (i >= history.size()) return false;
+  const Sample& h = history.at(i);
+  s = String("[") + h.temp10 + "," + h.blocked + "," + h.allowed + "]";
+  return true;
+}
+static void handleHistory() {                  // /history.json, oldest sample first
+  if (!requireLogin()) return;
+  const String head = String("{\"step\":") + HISTORY_STEP_S + ",\"age\":" + (millis() - sampledAtMs) / 1000 + ",\"points\":[";
+  Chunked out;
+  out.begin(head.c_str());
+  out.array(historyItem);
+  out.add("]}");
+  out.end();
+}
+// Called from loop(): records what happened since the previous sample.
+static void sampleHistory() {
+  static uint32_t lastBlocked = 0, lastAllowed = 0;
+  if (millis() - sampledAtMs < HISTORY_STEP_S * 1000UL) return;
+  sampledAtMs = millis();
+  const float temperature = temperatureRead();
+  StateGuard g;
+  history.add(temperature, totalBlocked - lastBlocked, totalAllowed - lastAllowed);
+  lastBlocked = totalBlocked; lastAllowed = totalAllowed;
 }
 static void handleStats() {
   if (!requireLogin()) return;
@@ -1327,6 +1361,7 @@ void setup() {
   });
   web.on("/stats.json", handleStats);
   web.on("/queries.json", handleQueries);
+  web.on("/history.json", handleHistory);
   web.on("/ban", handleBan);
   web.on("/group", handleGroup);
   web.on("/assign", handleAssign);
@@ -1391,6 +1426,7 @@ void setup() {
 
 void loop() {
   pollResetButton();
+  sampleHistory();
   if (updatesAllowed() && hasAdminPassword() && !lockouts.isLocked(OTA_CLIENT, millis())) ArduinoOTA.handle();
   web.handleClient();
 #if defined(ESP8266)

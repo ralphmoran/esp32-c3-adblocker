@@ -3,24 +3,27 @@ import os
 import re
 import unittest
 
-from gzip_page import header
+from gzip_page import header, page
 
-PAGE = os.path.join(os.path.dirname(__file__), "..", "src", "page.h")
+WEB = os.path.join(os.path.dirname(__file__), "..", "web")
 
 
 class GzipPageTest(unittest.TestCase):
     def test_the_real_page_survives_the_round_trip(self):
-        with open(PAGE, encoding="utf-8") as f:
-            source = f.read()
-        body = re.search(r"\{([\d,]+)\}", header(source))[1]
-        html = gzip.decompress(bytes(map(int, body.split(",")))).decode("utf-8")
-        self.assertTrue(html.startswith("<!doctype html>"), html[:40])
-        self.assertTrue(html.endswith("</html>"), html[-40:])
-        self.assertIn(html, source)
+        html = page(WEB)
+        body = re.search(r"\{([\d,]+)\}", header(html))[1]
+        self.assertEqual(gzip.decompress(bytes(map(int, body.split(",")))).decode("utf-8"), html)
         self.assertLess(len(body.split(",")), len(html) // 2)
 
+    def test_style_and_script_are_put_in(self):
+        html = page(WEB)
+        self.assertTrue(html.startswith("<!doctype html>"), html[:40])
+        self.assertIn("<style>\n", html)
+        self.assertIn("<script>\n", html)
+        self.assertNotIn("<!-- app.js -->", html)
+
     def test_output_is_reproducible(self):
-        self.assertEqual(header('R"HTML(<p>)HTML"'), header('R"HTML(<p>)HTML"'))
+        self.assertEqual(header("<p>"), header("<p>"))
 
 
 if __name__ == "__main__":

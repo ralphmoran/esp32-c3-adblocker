@@ -112,16 +112,8 @@
 <!-- ============================ DEVICES ============================= -->
 <section id=t-devices>
   <div id=device-list>
-    <h2>Groups</h2>
-    <div class=mut>Pick each device's group below. Set what a group may do under Rules.</div>
-    <div class=row>
-      <input id=group-name maxlength=24 placeholder="Kids" aria-label="New group name">
-      <button class=go id=add-group>Add group</button>
-    </div>
-    <div class=tw><table id=group-table><tbody></tbody></table></div>
-
     <h2>Devices</h2>
-    <div class=mut>Open a device to see what it looked up.
+    <div class=mut>Open a device to see what it looked up. Create groups on the Rules tab.
       Columns are lookups per hour, on one shared scale: <span id=activity-scale></span></div>
     <div class=tw><table id=device-table>
       <thead><tr><th>Device</th><th>Group</th><th>MAC</th><th>Blocked</th><th>Allowed</th><th>Last 24 hours</th><th></th></tr></thead>
@@ -232,6 +224,14 @@
     <thead><tr><th>Rule</th><th>Who</th><th>When</th><th>Now</th><th></th></tr></thead>
     <tbody></tbody>
   </table></div>
+
+  <h2>Groups</h2>
+  <div class=mut>Add groups here, then pick each device's group on the Devices tab.</div>
+  <div class=row>
+    <input id=group-name maxlength=24 placeholder="Kids" aria-label="New group name">
+    <button class=go id=add-group>Add group</button>
+  </div>
+  <div class=tw><table id=group-table><tbody></tbody></table></div>
 
   <h2>Group filters</h2>
   <div class=mut>Safe search covers Google, YouTube, Bing and DuckDuckGo. The family filter blocks adult

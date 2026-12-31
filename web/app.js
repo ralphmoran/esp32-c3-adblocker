@@ -596,7 +596,7 @@ function drawRules() {
       ${group.filter & flag ? 'checked' : ''} aria-label="${label} for ${esc(group.name)}">`;
   showRows('filter-table', stats.groups.map(g =>
     `<tr><td>${esc(g.name)}</td><td>${filterSwitch(g, SAFE_SEARCH, 'Safe search')}</td>
-     <td>${filterSwitch(g, FAMILY, 'Family filter')}</td></tr>`), 'add a group on the Devices tab first');
+     <td>${filterSwitch(g, FAMILY, 'Family filter')}</td></tr>`), 'add a group above first');
 
   const options =
     stats.groups.map(g => `<option value="g=${g.id}">Group: ${esc(g.name)}</option>`).join('') +

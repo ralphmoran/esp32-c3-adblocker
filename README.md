@@ -100,9 +100,9 @@ flowchart LR
 | Tab | Shows |
 |---|---|
 | Overview | Running rules, share blocked, temperature, memory, WiFi signal, device load, health |
-| Devices | Groups, devices, 24-hour activity columns, each device's lookups |
+| Devices | Devices and their group, 24-hour activity columns, each device's lookups |
 | Domains | Your allow and block lists |
-| Rules | Schedules with quick starts, group filters, time zone |
+| Rules | Schedules with quick starts, groups, group filters, time zone |
 | Settings | Advanced: lists, upstream DNS, firmware, WiFi |
 
 - Temperature, memory and reply time are needle dials with named colour bands.
@@ -363,7 +363,7 @@ dig @<c3-ip> github.com        # -> real IP  (forwarded)
 
 ## Groups and rules
 
-- Devices tab: add a group, then pick each device's group (one per device).
+- Rules tab: add a group. Devices tab: pick each device's group (one per device).
 - Rules tab: ban, block or allow, for a device or a group.
 - When: always, for a while, weekly hours, or between dates.
 - A ban beats a block, which beats an allow.

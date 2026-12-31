@@ -3,7 +3,7 @@
 for the ESP32-C3 ad-blocker. Hashes live in flash and are binary-searched on the
 device, so no PSRAM is needed.
 
-HASH_BYTES MUST match the firmware (src/main.cpp). 5 bytes (40-bit) keeps
+HASH_BYTES MUST match the firmware (src/main.cpp and src/app/). 5 bytes (40-bit) keeps
 ~0 collisions up to ~500k domains while fitting half a million in <3 MB.
 
 Usage: build_blocklist.py [out.bin] [src ...]

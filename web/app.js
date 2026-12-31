@@ -1,5 +1,5 @@
 // The dashboard's behaviour. It reads /stats.json every 3 seconds and redraws.
-// Every change is a request such as /allow?d=example.com (see main.cpp).
+// Every change is a request such as /allow?d=example.com (see src/app/routes.h).
 
 // ============================== settings ==============================
 const REFRESH_MS = 3000;

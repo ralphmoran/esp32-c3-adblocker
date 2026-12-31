@@ -222,6 +222,12 @@ Some C3 SuperMini boards have a poorly matched antenna and misbehave at full TX 
 power it retries once at 8.5 dBm. To pin a power level, build with e.g.
 `-DWIFI_TX_POWER=WIFI_POWER_8_5dBm` in `build_flags`.
 
+### Where the code is
+
+`src/main.cpp` holds settings, shared data, startup and the main loop. The rest is in
+`src/app/`, split by subject and included in order. Rules that need no hardware sit in
+`src/*.h` and are unit-tested in `test/`.
+
 ## Over-the-air updates (no more USB)
 
 The dashboard at **http://c3adblock.local** does it all:

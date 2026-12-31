@@ -1,103 +1,12 @@
-# esp32-c3-adblock
+# esp32-c3-adblocker
 
+[![Build and tests](https://github.com/ralphmoran/esp32-c3-adblocker/actions/workflows/build.yml/badge.svg)](https://github.com/ralphmoran/esp32-c3-adblocker/actions/workflows/build.yml)
+[![License: MIT](https://img.shields.io/github/license/ralphmoran/esp32-c3-adblocker)](LICENSE)
+![Boards](https://img.shields.io/badge/boards-ESP32--C3%20%7C%20ESP32-blue)
+![PlatformIO](https://img.shields.io/badge/built%20with-PlatformIO-orange)
+![Last commit](https://img.shields.io/github/last-commit/ralphmoran/esp32-c3-adblocker)
 
-A **Pi-hole-style DNS ad-blocker** that runs on a **$2 ESP32-C3** — *no PSRAM required*.
-
-> 📰 The [original project](https://github.com/M-Abozaid/esp32-c3-adblock) was featured on [Tom's Hardware](https://www.tomshardware.com/networking/clever-hacker-fits-537-000-domains-in-a-tiny-usd5-esp32-ad-blocking-dongle-firmware-uses-only-around-50kb-of-ram-and-can-answer-blocked-lookups-in-10-milliseconds), [XDA Developers](https://www.xda-developers.com/this-tiny-esp32-powered-gadget-blocks-537000-domains-only-uses-50kb-of-ram/), and [Korben](https://korben.info/en/half-million-ad-blocking-domains-50kb-ram-esp32.html).
-
-The trick everyone misses: you don't need to keep the blocklist in RAM. Store the
-domains as **sorted 40-bit hashes in flash** and binary-search them. 140,000+ domains
-fit in ~0.7 MB of flash and are matched in ~10 ms; the lookup needs under 20 KB of RAM.
-
-```
-query in ──▶ extract domain ──▶ FNV-1a hash (+ parent suffixes)
-         ──▶ binary-search the flash hash table
-              ├─ hit  ──▶ answer 0.0.0.0   (sinkholed)
-              └─ miss ──▶ forward to upstream resolver, relay the reply
-```
-
-## What this fork adds
-
-| Area | Change |
-|---|---|
-| Passwords | Chosen on an encrypted setup page; nothing compiled in |
-| Login | Required everywhere; lockout after five wrong passwords |
-| Dashboard | Sidebar, gauges, graphs, dark and light, phone layout |
-| Filters | Safe search and family filtering per group |
-| WiFi | Joins the strongest access point on mesh networks |
-| Time | From your router, public servers, or your browser |
-| Size | 64 KB freed: compressed page, no C++ exceptions |
-| Bans | Follow the device's MAC, not its IP |
-| Groups and rules | Ban, block or allow by device or group, on a schedule |
-| DNS | Own task, never waits for the resolver, survives bursts |
-| Updates | Old list kept until the new one checks out |
-| Firmware over WiFi | Needs a `BOOT` press |
-| Web server | Patched against crashes from malformed requests |
-| Tests | Unit tests for the DNS, domain and login rules |
-
-## How it works
-
-### A lookup
-
-```mermaid
-flowchart TD
-    D[Device asks for a name] --> Q[Receive task queues it]
-    Q --> B{Device banned?}
-    B -- yes --> Z[Answer 0.0.0.0]
-    B -- no --> G1{Rule active for this device or group?}
-    G1 -- ban or block --> Z
-    G1 -- allow --> F2[Forward upstream]
-    G1 -- none --> P{Blocking paused?}
-    P -- yes --> F[Forward to resolver]
-    P -- no --> A{On allow list?}
-    A -- yes --> F
-    A -- no --> L{On your list or blocklist?}
-    L -- yes --> Z
-    L -- no --> F
-    F --> R[Relay the reply when it arrives]
-    Z --> G[Record in RAM log]
-    F --> G
-```
-
-### First start
-
-```mermaid
-flowchart LR
-    S[Power on] --> C{WiFi saved?}
-    C -- no --> H[WPA2 hotspot with setup code]
-    H --> W[Pick WiFi, create admin password]
-    W --> S
-    C -- yes --> J{Join works?}
-    J -- no --> H
-    J -- yes --> U[Blocking and dashboard up]
-    U -- hold BOOT 5 s --> X[Erase WiFi and password] --> S
-```
-
-### Updating a running board
-
-```mermaid
-flowchart TD
-    subgraph List ["Blocklist: dashboard upload or scheduled download"]
-        N[Write new file beside the old] --> V{Complete and sorted?}
-        V -- yes --> W[Replace the old list]
-        V -- no --> K[Keep the old list]
-    end
-    subgraph Firmware [Firmware over WiFi]
-        T[Tap BOOT] --> O[5 minute window] --> I[Upload with admin password] --> E[Verify and reboot]
-    end
-```
-
-### Working on the code
-
-```mermaid
-flowchart LR
-    C[Change] --> P[Preview web/ changes] --> T[pio test -e native] --> B[Build c3, esp32dev] --> F[Flash over USB] --> V[Check on the board]
-    B --> CI[GitHub Actions repeats tests and builds]
-```
-
-## The dashboard
-
-Screenshots use sample data.
+A **whole-home DNS ad blocker** on a **$2 ESP32-C3**, no PSRAM needed.
 
 ![Dashboard, dark theme](screenshots/dashboard-dark.png)
 
@@ -114,7 +23,75 @@ Screenshots use sample data.
 
 </details>
 
-| Tab | Shows |
+<sub>Screenshots use sample data.</sub>
+
+## What it does
+
+| Area | What you get |
+|---|---|
+| Blocking | About 160k domains by default, up to 250k |
+| Family | Ban, block or allow by device or group, on schedules |
+| Bans | Follow the device's MAC, not its IP |
+| Filters | Safe search and family filtering per group |
+| Dashboard | Live graphs, gauges, dark and light, phone layout |
+| Security | Passwords chosen at setup, login lockout, `BOOT` press to flash |
+| Updates | Firmware over WiFi; blocklists up to 650 KB too |
+| Network | Joins the strongest mesh access point; finds the time itself |
+| Reliability | Separate DNS task; web server patched against malformed requests |
+| Safe updates | A bad download never replaces a working list |
+| Quality | Unit tests and builds run on every push to `main` |
+
+Forked from [M-Abozaid/esp32-c3-adblock](https://github.com/M-Abozaid/esp32-c3-adblock).
+This fork added passwords, rules, groups, filters and the new dashboard.
+
+## Quick start
+
+One USB flash to get going — after that, **firmware updates over WiFi**, as do smaller blocklists (see below).
+
+> ⚠️ Use a **current PlatformIO** — the VSCode PlatformIO extension's bundled core, or
+> `pip install -U platformio` in a venv. The distro/apt `platformio` package (e.g. 4.3.4) is
+> too old and fails with `AttributeError: ... 'resultcallback'` (issue #4). The platform version is
+> pinned in `platformio.ini` (newer ones build the C3 image too big for the OTA slot).
+
+```bash
+# 1. no secrets file: WiFi and the admin password are chosen on the setup page (below)
+
+# 2. build the blocklist hash table (default = StevenBlack base + Hagezi Light,
+#    about 160k domains, WhatsApp/social safe)
+python3 tools/build_blocklist.py data/blocklist.bin
+
+# 3. flash firmware + the blocklist filesystem (the one and only USB flash)
+pio run -t upload
+pio run -t uploadfs          # classic ESP32: add -e esp32dev to BOTH commands
+
+# 4. watch it boot, note the IP / open the dashboard
+pio device monitor          # shows the setup code and the IP address
+```
+
+### First-time setup
+
+1. Open the serial monitor (`pio device monitor`) and note the **setup code**.
+2. Join the WPA2 hotspot **`C3-AdBlock-XXXX`**, using that code as its password.
+3. Pick your WiFi, enter its password, and create the admin password (user `admin`).
+4. Open `http://c3adblock.local`. If that fails, use the IP address.
+
+The code is random per device and survives resets, so it can go on a label. To move to a
+new network, click **Forget WiFi** on the dashboard (the admin password is kept and is
+required to save). Forgot it? Hold **BOOT** for 5 seconds *while the device is running*:
+WiFi, password and every setting are erased (rules, groups, names, lists).
+The blocklist and setup code stay. Holding BOOT during power-on enters download mode instead.
+
+Some C3 SuperMini boards have a poorly matched antenna and misbehave at full TX power
+(#50). The setup AP always runs at 8.5 dBm, and if the C3 can't join your WiFi at full
+power it retries once at 8.5 dBm. To pin a power level, build with e.g.
+`-DWIFI_TX_POWER=WIFI_POWER_8_5dBm` in `build_flags`.
+
+## Using it
+
+<details>
+<summary><b>Dashboard pages and behaviour</b></summary>
+
+| Page | Shows |
 |---|---|
 | Dashboard | Blocked and lookup trends, 24-hour history, share, schedule, health, board gauges |
 | Devices | Devices and their group, 24-hour activity columns, each device's lookups |
@@ -138,7 +115,10 @@ Screenshots use sample data.
 - Activity columns are lookups per clock hour, on one shared scale.
 - All history lives in memory and clears on restart.
 
-### What the Result column means
+</details>
+
+<details>
+<summary><b>What the Result column means</b></summary>
 
 *Devices → Activity* shows the latest lookup of each name, and why it ended that way.
 
@@ -158,86 +138,86 @@ Screenshots use sample data.
 
 A note saying `blocked from now on` means the next lookup will be refused.
 
-## Why this is interesting
+</details>
 
-Most ESP32 DNS sinkholes load the blocklist (domain *strings*) into RAM, so they
-demand PSRAM. This project stores fixed **5-byte (40-bit) hashes in flash** instead:
+<details>
+<summary><b>Point devices at it</b></summary>
 
-| | string-in-RAM approach | this (hash-in-flash) |
-|---|---|---|
-| Hardware | ESP32 + PSRAM (~$8) | ESP32-C3, no PSRAM (~$2) |
-| 141k domains | ~2.5 MB of RAM | **0.67 MB of flash** |
-| RAM for the blocklist | most of it | **under 20 KB** |
-| Lookup | string compare | ~18 flash reads (~10 ms incl. WiFi RTT) |
-| Collisions | n/a | 0 at 141k (1 at 537k) |
+**iPhones:** turn off *Settings → Wi-Fi → Connectivity Assist* (older iOS: *Cellular →
+Wi-Fi Assist*). Otherwise blocked pages load over cellular.
 
-**Why 40 bits?** It's the sweet spot for this flash budget. Collisions follow the
-birthday bound — at 141k domains you get ~0, at 537k about 1 (i.e. one unlucky
-domain gets over-blocked). Dropping to 32 bits would save 20% of the flash but
-cost ~7 collisions at 250k; going to 64 bits wastes 3 bytes per domain to solve
-a problem you don't have.
+`Ban` stops name lookups only. Use your router's pause to cut internet.
 
-The same trick works on bigger chips — it isn't a C3 workaround. On a 16 MB
-ESP32-S3 these hashes hold **~2.7M domains** vs ~466k for strings in 8 MB of
-PSRAM. Hashes in flash beat strings in PSRAM basically everywhere; the C3 just
-makes it undeniable.
+Point a device's DNS at the C3's IP, or add it as a **secondary resolver** behind
+your main DNS.
 
-## Hardware
+**Upstream resolver:** allowed lookups go to Quad9 by default. You can change it under
+*Settings → Upstream DNS* (presets, any IPv4, or "use router's DNS"). Keep a public
+resolver if this box is the *backup* for a Pi-hole/AdGuard your router hands out, because
+forwarding to it would fail exactly when the backup is needed. (From China, AliDNS
+`223.5.5.5` is much faster than Quad9; see #47.)
 
-- Any **ESP32-C3** board (tested on a C3 SuperMini), 4 MB flash, **no PSRAM needed**
-- Classic **ESP32** (DevKit / WROOM, 4 MB) also builds: `pio run -e esp32dev -t upload` and `pio run -e esp32dev -t uploadfs` (confirmed on real hardware in #40; the C3 is the main tested target). Its temperature reading is uncalibrated, so treat it as approximate.
-- Power it from a **stable USB source** (a phone charger or your router's USB port).
-  Cheap/loose USB-C→A adapters can brown out the radio during WiFi transmit.
-- A **USB-A → USB-C dongle** lets it plug straight into the spare USB port on the
-  back of most routers — no power supply, no extra box.
+**IPv6:** this resolver answers over IPv4. If your router also advertises an IPv6 DNS
+server (RDNSS/DHCPv6), devices may use that and bypass the blocker, so turn it off or point
+it elsewhere on the router.
 
-### Enclosure
-
-A printable case for the C3 SuperMini: [`hardware/esp32-c3-supermini-enclosure.stl`](hardware/esp32-c3-supermini-enclosure.stl)
-
-Printing notes:
-- No supports needed; 0.2 mm layers, ~15% infill is plenty.
-- **Keep the antenna end clear.** The C3's PCB antenna is the zig-zag trace on the
-  short edge opposite the USB-C port — don't bury it in solid plastic or put metal
-  near it, or your RSSI will suffer.
-- Leave the vents open: the board idles around 45–55 °C.
-
-## Build & flash (PlatformIO)
-
-One USB flash to get going — after that, **firmware and blocklist both update over WiFi** (see below).
-
-> ⚠️ Use a **current PlatformIO** — the VSCode PlatformIO extension's bundled core, or
-> `pip install -U platformio` in a venv. The distro/apt `platformio` package (e.g. 4.3.4) is
-> too old and fails with `AttributeError: ... 'resultcallback'` (issue #4). The platform version is
-> pinned in `platformio.ini` (newer ones build the C3 image too big for the OTA slot).
+Test:
 
 ```bash
-# 1. no secrets file: WiFi and the admin password are chosen on the setup page (below)
-
-# 2. build the blocklist hash table (default = StevenBlack base + Hagezi Light,
-#    ~100k entries, WhatsApp/social safe)
-python3 tools/build_blocklist.py data/blocklist.bin
-
-# 3. flash firmware + the blocklist filesystem (the one and only USB flash)
-pio run -t upload
-pio run -t uploadfs          # classic ESP32: add -e esp32dev to BOTH commands
-
-# 4. watch it boot, note the IP / open the dashboard
-pio device monitor          # -> http://c3adblock.local
+dig @<c3-ip> doubleclick.net   # -> 0.0.0.0  (blocked)
+dig @<c3-ip> github.com        # -> real IP  (forwarded)
 ```
 
-### Editing the dashboard
+</details>
 
-| File | Holds |
-|---|---|
-| `web/index.html` | Tabs, panels, text |
-| `web/style.css` | Colours and layout |
-| `web/app.js` | Behaviour and graphs |
+<details>
+<summary><b>Groups and rules</b></summary>
 
-Preview without a board: `python3 tools/preview_page.py`, then open `.pio/preview.html`.
-The build compresses these into the firmware.
+- *Rules*: add a group. *Devices*: pick each device's group (one per device).
+- *Rules*: ban, block or allow, for a device or a group.
+- When: always, for a while, weekly hours, or between dates.
+- A ban beats a block, which beats an allow.
+- Rules override both domain lists and stay on while blocking is paused.
+- Per group: safe search (Google, YouTube strict, Bing, DuckDuckGo).
+- Per group: family filter through Cloudflare 1.1.1.3, which sees those lookups.
+- Both stay on while paused; an Allow rule skips the family filter.
+- Weekly hours need a time zone, set under Settings.
+- Time comes from your router, else public servers, else your browser.
+- After a power cut, dated bans stay on; weekly hours wait for the time.
+- Up to 8 groups, 32 grouped devices, 100 rules; subdomains included.
+- Saving a weekly rule also saves the time zone, if none is set.
 
-### Your own blocklists
+</details>
+
+<details>
+<summary><b>Updates over WiFi</b></summary>
+
+Everything is under *Settings* at **http://c3adblock.local**, or the board's IP:
+
+- **Blocklist** — drop a freshly built `blocklist.bin` into *Upload blocklist*, or set a
+  URL under *Automatic updates* and the device pulls a prebuilt `blocklist.bin`
+  on a schedule. With the `blocklist` workflow enabled under Actions, a list is rebuilt
+  **every Monday** and published at this URL:
+  `https://github.com/ralphmoran/esp32-c3-adblocker/releases/download/blocklist/blocklist.bin`
+- **Firmware** — tap the board's `BOOT` button once (XIAO: `B`, beside the USB plug; do not
+  hold), then within 5 minutes upload `.pio/build/c3/firmware.bin` under *Firmware update*.
+  For 1 minute, the same tap also lifts the sign-in slowdown caused by others' wrong guesses.
+  To watch the board meanwhile, connect USB and run `pio device monitor`. Or push over WiFi from the CLI:
+  ```bash
+  pio run -t upload --upload-port c3adblock.local --upload-protocol espota
+  ```
+
+The default list (about 800 KB) is too big to replace over WiFi.
+The weekly release exists only after that workflow has run once.
+
+**4 MB flash tradeoff:** firmware OTA needs *two* app slots, which leaves ~1.3 MB for the
+blocklist (**~250k domains max**). The aggressive 537k "ultimate" list only fits the
+single-app partition table (no firmware OTA). Pick your tradeoff in `partitions.csv`.
+
+</details>
+
+<details>
+<summary><b>Your own blocklists</b></summary>
 
 `build_blocklist.py OUT.bin [SOURCE ...]` takes any mix of URLs and local files, in any of
 these formats:
@@ -253,51 +233,84 @@ un-blocks that exact entry — it can't carve a subdomain out of a blocked paren
 can't be downloaded the build stops instead of silently producing a smaller list
 (`--allow-missing` to override).
 
-### First-time setup (no re-flash needed)
+</details>
 
-1. Open the serial monitor (`pio device monitor`) and note the **setup code**.
-2. Join the WPA2 hotspot **`C3-AdBlock-XXXX`**, using that code as its password.
-3. Pick your WiFi, enter its password, and create the admin password (user `admin`).
+## How it works
 
-The code is random per device and survives resets, so it can go on a label. To move to a
-new network, click **Forget WiFi** on the dashboard (the admin password is kept and is
-required to save). Forgot it? Hold **BOOT** for 5 seconds *while the device is running*:
-WiFi, password and every setting are erased (rules, groups, names, lists).
-The blocklist and setup code stay. Holding BOOT during power-on enters download mode instead.
+<details>
+<summary><b>A lookup</b></summary>
 
-Some C3 SuperMini boards have a poorly matched antenna and misbehave at full TX power
-(#50). The setup AP always runs at 8.5 dBm, and if the C3 can't join your WiFi at full
-power it retries once at 8.5 dBm. To pin a power level, build with e.g.
-`-DWIFI_TX_POWER=WIFI_POWER_8_5dBm` in `build_flags`.
+```mermaid
+flowchart TD
+    D[Device asks for a name] --> Q[Receive task queues it]
+    Q --> B{Device banned?}
+    B -- yes --> Z[Answer 0.0.0.0]
+    B -- no --> G1{Rule active for this device or group?}
+    G1 -- ban or block --> Z
+    G1 -- allow --> F2[Forward upstream]
+    G1 -- none --> P{Blocking paused?}
+    P -- yes --> F[Forward to resolver]
+    P -- no --> A{On allow list?}
+    A -- yes --> F
+    A -- no --> L{On your list or blocklist?}
+    L -- yes --> Z
+    L -- no --> F
+    F --> R[Relay the reply when it arrives]
+    Z --> G[Record in RAM log]
+    F --> G
+```
 
-### Where the code is
+</details>
 
-`src/main.cpp` holds settings, shared data, startup and the main loop. The rest is in
-`src/app/`, split by subject and included in order. Rules that need no hardware sit in
-`src/*.h` and are unit-tested in `test/`.
+<details>
+<summary><b>First start</b></summary>
 
-## Over-the-air updates (no more USB)
+```mermaid
+flowchart LR
+    S[Power on] --> C{WiFi saved?}
+    C -- no --> H[WPA2 hotspot with setup code]
+    H --> W[Pick WiFi, create admin password]
+    W --> S
+    C -- yes --> J{Join works?}
+    J -- no --> H
+    J -- yes --> U[Blocking and dashboard up]
+    U -- hold BOOT 5 s --> X[Erase WiFi and password] --> S
+```
 
-The dashboard at **http://c3adblock.local** does it all:
+</details>
 
-- **Blocklist** — drop a freshly built `blocklist.bin` into *Blocklist → Upload*, or set a
-  URL under *Remote auto-update* and the device pulls a prebuilt `blocklist.bin`
-  on a schedule. With the `blocklist` workflow enabled under Actions, a list is rebuilt
-  **every Monday** and published at this URL:
-  `https://github.com/ralphmoran/esp32-c3-adblocker/releases/download/blocklist/blocklist.bin`
-- **Firmware** — tap the board's `BOOT` button once (XIAO: `B`, beside the USB plug; do not
-  hold), then within 5 minutes upload `.pio/build/c3/firmware.bin` under *Firmware update*.
-  For 1 minute, the same tap also lifts the sign-in slowdown caused by others' wrong guesses.
-  To watch the board meanwhile, connect USB and run `pio device monitor`. Or push over WiFi from the CLI:
-  ```bash
-  pio run -t upload --upload-port c3adblock.local --upload-protocol espota
-  ```
+<details>
+<summary><b>Updating a running board</b></summary>
 
-**4 MB flash tradeoff:** firmware OTA needs *two* app slots, which leaves ~1.3 MB for the
-blocklist (**~250k domains max**). The aggressive 537k "ultimate" list only fits the
-single-app partition table (no firmware OTA). Pick your tradeoff in `partitions.csv`.
+```mermaid
+flowchart TD
+    subgraph List ["Blocklist: dashboard upload or scheduled download"]
+        N[Write new file beside the old] --> V{Complete and sorted?}
+        V -- yes --> W[Replace the old list]
+        V -- no --> K[Keep the old list]
+    end
+    subgraph Firmware [Firmware over WiFi]
+        T[Tap BOOT] --> O[5 minute window] --> I[Upload with admin password] --> E[Verify and reboot]
+    end
+```
 
-## Security
+</details>
+
+<details>
+<summary><b>Working on the code</b></summary>
+
+```mermaid
+flowchart LR
+    C[Change] --> P[Preview web/ changes] --> T[pio test -e native] --> B[Build c3, esp32dev] --> F[Flash over USB] --> V[Check on the board]
+    B --> CI[GitHub Actions repeats tests and builds]
+```
+
+</details>
+
+## Before you rely on it
+
+<details>
+<summary><b>Security</b></summary>
 
 The whole dashboard, including `/` and `/stats.json`, needs **HTTP Basic Auth**: user
 `admin` and the password chosen at setup. Nothing is compiled into the firmware. Twenty wrong
@@ -315,7 +328,7 @@ overrides every blocklist, and lets you name devices.
 
 **Your own weekly list:** in a fork, enable the `blocklist` workflow under Actions, run it
 once, and set `https://github.com/<owner>/<repo>/releases/download/blocklist/blocklist.bin`
-as the Remote auto-update URL. The old list stays until the new one checks out, so a list over
+as the URL under Automatic updates. The old list stays until the new one checks out, so a list over
 about 650 KB (130k domains) cannot be replaced over WiFi; load it with `pio run -t uploadfs`.
 
 Network OTA (`ArduinoOTA`, e.g. `pio run -t upload --upload-port c3adblock.local
@@ -351,56 +364,16 @@ no longer a bare URL you can visit directly; use the dashboard button instead.
 **No password, no changes:** a board upgraded from an older build keeps blocking, but
 refuses the dashboard and network OTA until you hold BOOT for 5 seconds and run setup.
 
-**Blocklist downloads** must be `https://` and, on ESP32 boards, are certificate-verified
+**Blocklist downloads** must be `https://` and, are certificate-verified
 against the roots in `src/update_roots.h` (GitHub, Let's Encrypt, USERTrust, DigiCert).
 Passwords are stored unencrypted in flash.
 
 The dashboard is plain HTTP, so anyone able to sniff your LAN can read the password.
 
-## Use it
+</details>
 
-**iPhones:** turn off *Settings → Wi-Fi → Connectivity Assist* (older iOS: *Cellular →
-Wi-Fi Assist*). Otherwise blocked pages load over cellular.
-
-`Ban` stops name lookups only. Use your router's pause to cut internet.
-
-Point a device's DNS at the C3's IP, or add it as a **secondary resolver** behind
-your main DNS.
-
-**Upstream resolver:** allowed lookups go to Quad9 by default. You can change it under
-**UPSTREAM DNS** on the dashboard (presets, any IPv4, or "use router's DNS"). Keep a public
-resolver if this box is the *backup* for a Pi-hole/AdGuard your router hands out, because
-forwarding to it would fail exactly when the backup is needed. (From China, AliDNS
-`223.5.5.5` is much faster than Quad9; see #47.)
-
-**IPv6:** this resolver answers over IPv4. If your router also advertises an IPv6 DNS
-server (RDNSS/DHCPv6), devices may use that and bypass the blocker, so turn it off or point
-it elsewhere on the router.
-
-Test:
-
-```bash
-dig @<c3-ip> doubleclick.net   # -> 0.0.0.0  (blocked)
-dig @<c3-ip> github.com        # -> real IP  (forwarded)
-```
-
-## Groups and rules
-
-- Rules tab: add a group. Devices tab: pick each device's group (one per device).
-- Rules tab: ban, block or allow, for a device or a group.
-- When: always, for a while, weekly hours, or between dates.
-- A ban beats a block, which beats an allow.
-- Rules override both domain lists and stay on while blocking is paused.
-- Per group: safe search (Google, YouTube strict, Bing, DuckDuckGo).
-- Per group: family filter through Cloudflare 1.1.1.3, which sees those lookups.
-- Both stay on while paused; an Allow rule skips the family filter.
-- Weekly hours need a time zone, set under Settings.
-- Time comes from your router, else public servers, else your browser.
-- After a power cut, dated bans stay on; weekly hours wait for the time.
-- Up to 8 groups, 32 grouped devices, 100 rules; subdomains included.
-- Saving a weekly rule also saves the time zone, if none is set.
-
-## Limitations
+<details>
+<summary><b>Limitations</b></summary>
 
 Know these before relying on it.
 
@@ -446,10 +419,13 @@ Know these before relying on it.
 
 **Dashboard**
 - Graphs and activity clear on restart.
-- *Started* shows when the board rebooted, not why.
+- *Started* shows when the board rebooted; *Health* shows why.
 - Table rows redraw every 3 seconds, so a busy button may look enabled.
 
-## Gotchas (learned the hard way)
+</details>
+
+<details>
+<summary><b>Gotchas</b></summary>
 
 - **Mesh WiFi:** the access point is chosen when connecting, not later.
 - **Serial logs need a USB cable;** over WiFi, only the dashboard is available.
@@ -474,26 +450,120 @@ Know these before relying on it.
 - DNS clients add an **EDNS OPT** record; a blocked reply must contain only the
   question + answer (ANCOUNT=1, NSCOUNT=ARCOUNT=0) or it's malformed.
 
-## Done / how it could grow
+</details>
 
-- ✅ Web dashboard — per-device activity, bans, names, block and allow lists
-- ✅ Gauges for temperature, memory and reply time; blocking, signal and device graphs
-- ✅ Device groups and scheduled ban, block and allow rules
-- ✅ Safe search and family filtering per group
-- ✅ mDNS (`c3adblock.local`) for discovery
-- ✅ OTA — firmware + blocklist update over WiFi, plus scheduled remote blocklist pulls
-- ✅ Captive-portal WiFi setup (no hardcoded creds)
-- ✅ Weekly blocklist release + validated updates (a bad download never replaces a working list)
-- ✅ Configurable upstream resolver
+## Working on it
+
+<details>
+<summary><b>Editing the dashboard</b></summary>
+
+| File | Holds |
+|---|---|
+| `web/index.html` | Tabs, panels, text |
+| `web/style.css` | Colours and layout |
+| `web/app.js` | Behaviour and graphs |
+
+Preview without a board: `python3 tools/preview_page.py`, then open `.pio/preview.html`.
+The build compresses these into the firmware.
+
+</details>
+
+<details>
+<summary><b>Where the code is</b></summary>
+
+`src/main.cpp` holds settings, shared data, startup and the main loop. The rest is in
+`src/app/`, split by subject and included in order. Rules that need no hardware sit in
+`src/*.h` and are unit-tested in `test/`.
+
+</details>
+
+<details>
+<summary><b>Roadmap</b></summary>
+
 - ⬜ One-click browser web-installer (needs a build made from the current code)
-- ✅ Non-blocking forwarding
 - ⬜ DNS answer cache (#40, #47)
 - ⬜ Signed firmware and HTTPS for the dashboard
 - ⬜ Status LED
 - ⬜ Smaller on-flash format (#3/#21): 3-byte suffixes, ~40% more domains per MB
 - ⬜ Act as the DHCP server (hand itself out as DNS) for true plug-and-play
 
+</details>
+
+## Original project
+
+Background from the project this was forked from.
+
+<details>
+<summary><b>Press coverage</b></summary>
+
+> 📰 The [original project](https://github.com/M-Abozaid/esp32-c3-adblock) was featured on [Tom's Hardware](https://www.tomshardware.com/networking/clever-hacker-fits-537-000-domains-in-a-tiny-usd5-esp32-ad-blocking-dongle-firmware-uses-only-around-50kb-of-ram-and-can-answer-blocked-lookups-in-10-milliseconds), [XDA Developers](https://www.xda-developers.com/this-tiny-esp32-powered-gadget-blocks-537000-domains-only-uses-50kb-of-ram/), and [Korben](https://korben.info/en/half-million-ad-blocking-domains-50kb-ram-esp32.html).
+
+</details>
+
+<details>
+<summary><b>The hash-in-flash trick</b></summary>
+
+The trick everyone misses: you don't need to keep the blocklist in RAM. Store the
+domains as **sorted 40-bit hashes in flash** and binary-search them. 140,000+ domains
+fit in ~0.7 MB of flash and are matched in ~10 ms; the lookup needs under 20 KB of RAM.
+
+```
+query in ──▶ extract domain ──▶ FNV-1a hash (+ parent suffixes)
+         ──▶ binary-search the flash hash table
+              ├─ hit  ──▶ answer 0.0.0.0   (sinkholed)
+              └─ miss ──▶ forward to upstream resolver, relay the reply
+```
+
+Most ESP32 DNS sinkholes load the blocklist (domain *strings*) into RAM, so they
+demand PSRAM. This project stores fixed **5-byte (40-bit) hashes in flash** instead:
+
+| | string-in-RAM approach | this (hash-in-flash) |
+|---|---|---|
+| Hardware | ESP32 + PSRAM (~$8) | ESP32-C3, no PSRAM (~$2) |
+| 141k domains | ~2.5 MB of RAM | **0.67 MB of flash** |
+| RAM for the blocklist | most of it | **under 20 KB** |
+| Lookup | string compare | ~18 flash reads (~10 ms incl. WiFi RTT) |
+| Collisions | n/a | 0 at 141k (1 at 537k) |
+
+**Why 40 bits?** It's the sweet spot for this flash budget. Collisions follow the
+birthday bound — at 141k domains you get ~0, at 537k about 1 (i.e. one unlucky
+domain gets over-blocked). Dropping to 32 bits would save 20% of the flash but
+cost ~7 collisions at 250k; going to 64 bits wastes 3 bytes per domain to solve
+a problem you don't have.
+
+The same trick works on bigger chips — it isn't a C3 workaround. On a 16 MB
+ESP32-S3 these hashes hold **~2.7M domains** vs ~466k for strings in 8 MB of
+PSRAM. Hashes in flash beat strings in PSRAM basically everywhere; the C3 just
+makes it undeniable.
+
+</details>
+
+<details>
+<summary><b>Hardware and enclosure</b></summary>
+
+- Any **ESP32-C3** board (this fork: Seeed XIAO ESP32C3; original: C3 SuperMini), 4 MB flash, **no PSRAM needed**
+- Classic **ESP32** (DevKit / WROOM, 4 MB) also builds: `pio run -e esp32dev -t upload` and `pio run -e esp32dev -t uploadfs` (confirmed on real hardware in #40; the C3 is the main tested target). Its temperature reading is uncalibrated, so treat it as approximate.
+- Power it from a **stable USB source** (a phone charger or your router's USB port).
+  Cheap/loose USB-C→A adapters can brown out the radio during WiFi transmit.
+- A **USB-A → USB-C dongle** lets it plug straight into the spare USB port on the
+  back of most routers — no power supply, no extra box.
+
+### Enclosure
+
+A printable case for the C3 SuperMini: [`hardware/esp32-c3-supermini-enclosure.stl`](hardware/esp32-c3-supermini-enclosure.stl)
+
+Printing notes:
+- No supports needed; 0.2 mm layers, ~15% infill is plenty.
+- **Keep the antenna end clear.** The C3's PCB antenna is the zig-zag trace on the
+  short edge opposite the USB-C port — don't bury it in solid plastic or put metal
+  near it, or your RSSI will suffer.
+- Leave the vents open: the board idles around 45–55 °C.
+
+</details>
+
 ## Credits
+
+Forked from [M-Abozaid/esp32-c3-adblock](https://github.com/M-Abozaid/esp32-c3-adblock).
 
 Inspired by [s60sc/ESP32_AdBlocker](https://github.com/s60sc/ESP32_AdBlocker) — the
 "answer 0.0.0.0 for blocklisted domains" idea. This is an independent from-scratch

@@ -92,9 +92,23 @@ function onClick(id, handler) {
 
 // ============================== tables ================================
 const pages = {};
-// What the search box holds; every table shows only the rows that mention it.
+// What the search box holds. Tables keep only the rows that mention it, and cards without it hide.
 let searchText = '';
-const textOf = row => row.replace(/<select.*?<\/select>/g, '').replace(/<[^>]*>/g, ' ').toLowerCase();
+// A row's words; of a drop-down, only the chosen entry.
+const textOf = row => row.replace(/<select[^>]*>(.*?)<\/select>/gs, (_, options) => (options.match(/ selected>([^<]*)/) || [])[1] || '')
+  .replace(/<[^>]*>/g, ' ').toLowerCase();
+function filterCards() {
+  let shown = 0;
+  document.querySelectorAll('section.on .panel').forEach(card => {
+    const copy = card.cloneNode(true);
+    copy.querySelectorAll('select, thead, .pager, td.mut').forEach(part => part.remove());
+    const row = card.querySelector('tbody td:first-child:not(.mut)');     // its tables are filtered already
+    card.hidden = !!searchText && !row && !copy.textContent.toLowerCase().includes(searchText);
+    if (!card.hidden) shown++;
+  });
+  $('no-match').hidden = !searchText || shown > 0;
+  drawHistory();                 // a chart that was hidden has lost its width
+}
 // Draws one page of rows, with Prev/Next under any table that has some.
 function showRows(id, allRows, emptyText) {
   const table = $(id);
@@ -1016,6 +1030,7 @@ async function load() {
   await drawActivity();
   await loadGraphs();
   await loadTop();
+  filterCards();
 }
 function refresh() {
   if (document.hidden) return;       // a tab nobody is looking at costs the board nothing

@@ -110,7 +110,7 @@ power it retries once at 8.5 dBm. To pin a power level, build with e.g.
 - Temperature switches between °C and °F.
 - *Health* shows resolver reply time, unanswered lookups and the last restart reason.
 - The sun or moon button switches dark and light; the browser remembers it.
-- The search box filters the tables on the current page.
+- The search box filters rows and hides cards without a match.
 - On phones the menu slides in; lists become compact cards, 5 per page.
 - History covers 24 hours; WiFi signal is live.
 - The signal graph runs -90 to -30 dBm, and stretches for stronger readings.

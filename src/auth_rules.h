@@ -39,36 +39,51 @@ inline void makeSetupCode(const uint8_t* random, char* out) {
 }
 
 // Brute-force brake without any delay(): the single loop also serves DNS.
-// Five wrong passwords lock that client out for 30 s. All times are millis().
+// Five wrong passwords lock that client out for 30 s. Because an attacker can change
+// address, twenty wrong ones in a minute from anywhere lock out every client except
+// the one that last signed in. All times are millis().
 class LockoutTable {
 public:
   bool isLocked(uint32_t ip, uint32_t now) {
+    if (running(allUntil, now) && ip != trusted) return true;
     Slot* s = find(ip);
-    if (s) return active(*s, now);
+    if (s) return running(s->until, now);
     return !spare(now);          // table full of locked clients: fail closed
   }
 
   void recordFailure(uint32_t ip, uint32_t now) {
+    if (!strikes || now - strikesSince > STRIKE_WINDOW_MS) { strikes = 0; strikesSince = now; }
+    if (++strikes >= MAX_STRIKES) { strikes = 0; allUntil = lockEnd(now); }
     Slot* s = find(ip);
     if (!s) {
       s = spare(now);
       if (!s) return;
       *s = Slot{ip, 0, 0};
     }
-    if (++s->fails >= MAX_FAILS) { s->fails = 0; s->until = now + LOCK_MS; if (!s->until) s->until = 1; }
+    if (++s->fails >= MAX_FAILS) { s->fails = 0; s->until = lockEnd(now); }
   }
 
-  void recordSuccess(uint32_t ip) { Slot* s = find(ip); if (s) *s = Slot{0, 0, 0}; }
+  void recordSuccess(uint32_t ip) {
+    trusted = ip;
+    Slot* s = find(ip); if (s) *s = Slot{0, 0, 0};
+  }
 
 private:
   static const int SLOTS = 8;
-  static const uint8_t MAX_FAILS = 5;
-  static const uint32_t LOCK_MS = 30000;
+  static const uint8_t MAX_FAILS = 5, MAX_STRIKES = 20;
+  static const uint32_t LOCK_MS = 30000, STRIKE_WINDOW_MS = 60000;
   struct Slot { uint32_t ip; uint32_t until; uint8_t fails; };   // until 0 = not locked
   Slot slots[SLOTS] = {};
   int next = 0;
+  uint32_t trusted = 0, strikesSince = 0, allUntil = 0;
+  uint8_t strikes = 0;
 
-  static bool active(const Slot& s, uint32_t now) { return s.until && (int32_t)(s.until - now) > 0; }
+  static uint32_t lockEnd(uint32_t now) { const uint32_t end = now + LOCK_MS; return end ? end : 1; }
+  // Forgets an ended lock, so it cannot come back when millis() wraps around.
+  static bool running(uint32_t& until, uint32_t now) {
+    if (until && (int32_t)(until - now) <= 0) until = 0;
+    return until != 0;
+  }
   Slot* find(uint32_t ip) {
     for (Slot& s : slots) if (s.ip == ip) return &s;
     return nullptr;
@@ -76,7 +91,7 @@ private:
   Slot* spare(uint32_t now) {    // round-robin over slots that are not currently locked
     for (int i = 0; i < SLOTS; i++) {
       Slot& s = slots[(next + i) % SLOTS];
-      if (!active(s, now)) { next = (next + i + 1) % SLOTS; return &s; }
+      if (!running(s.until, now)) { next = (next + i + 1) % SLOTS; return &s; }
     }
     return nullptr;
   }

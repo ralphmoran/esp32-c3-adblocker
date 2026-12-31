@@ -3,11 +3,7 @@
 // once, then served from RAM. Nothing here is compiled into the firmware.
 #pragma once
 #include <Arduino.h>
-#if defined(ESP8266)
-  #include "prefs_shim.h"
-#else
   #include <Preferences.h>
-#endif
 #include "auth_rules.h"
 
 static String authPass, authCode;
@@ -38,11 +34,7 @@ static const char* setupCode() {
   if (authCode.length() != SETUP_CODE_LEN) {
     uint8_t rnd[SETUP_CODE_LEN];
     for (size_t i = 0; i < SETUP_CODE_LEN; i++) {
-#if defined(ESP8266)
-      rnd[i] = (uint8_t)ESP.random();
-#else
       rnd[i] = (uint8_t)esp_random();
-#endif
     }
     char code[SETUP_CODE_LEN + 1];
     makeSetupCode(rnd, code);

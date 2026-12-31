@@ -9,16 +9,6 @@
 #include <WiFiClientSecure.h>  // https fetch
 #include <ArduinoOTA.h>        // network firmware flashing (pio run over wifi)
 #include <DNSServer.h>         // captive-portal catch-all DNS
-#if defined(ESP8266)
-  #include <ESP8266WiFi.h>         // the ESP8266 core has no WiFi.h
-  #include <ESP8266WebServer.h>    // the ESP8266 core has no WebServer.h
-  #include <ESP8266HTTPClient.h>   // the ESP8266 core has no HTTPClient.h
-  #include <ESP8266mDNS.h>
-  #include <Updater.h>             // firmware OTA (the ESP8266 core ships Updater.h, not Update.h)
-  #include "prefs_shim.h"          // EEPROM-backed stand-in for the NVS "Preferences" API
-  typedef ESP8266WebServer WebServer;   // the ESP8266 class carries a different name
-  #define UPDATE_SIZE_UNKNOWN ((size_t)0xFFFFFFFF)   // the ESP8266 Updater.h doesn't define it
-#else
   #include <WiFi.h>
   #include <WebServer.h>
   #include <HTTPClient.h>        // remote blocklist fetch
@@ -30,7 +20,6 @@
   #include "esp_task.h"          // ESP_TASK_TCPIP_PRIO
   #include "freertos/message_buffer.h"
   #include "lwip/netif.h"
-#endif
 #include "auth.h"              // stored admin password + setup code (nothing compiled in)
 #include "domain_rules.h"      // domain/name validation + recent-blocked ring
 #include "dns_rules.h"         // queries waiting for the upstream reply
@@ -52,8 +41,7 @@ static const uint16_t DNS_PORT = 53;
 static const char* BLOCKLIST_PATH = "/blocklist.bin";
 static const int HASH_BYTES = 5;
 static const uint64_t HASH_MASK = (1ULL << (HASH_BYTES * 8)) - 1;
-// Overridable from build_flags (see platformio.ini): the ESP8266 gets a 1 MB app slot
-// and ~80 KB of RAM, so it runs with a smaller index, cache and client/custom tables.
+// Overridable from build_flags (see platformio.ini).
 #ifndef INDEX_ENTRIES
 #define INDEX_ENTRIES 2048   // 10 KB first-level flash index; ~125 hashes per bucket at 250k
 #endif
@@ -69,9 +57,6 @@ static const uint64_t HASH_MASK = (1ULL << (HASH_BYTES * 8)) - 1;
 #endif
 
 // ---- globals ----
-#if defined(ESP8266)
-WiFiUDP dnsServer, upstreamCli;
-#endif
 WebServer web(80);
 File blocklist;
 uint32_t numHashes = 0, totalBlocked = 0, totalAllowed = 0;
@@ -140,26 +125,13 @@ uint32_t resumeAt   = 0;            // millis() to auto-resume; 0 = paused indef
 // DNS runs in its own task on the ESP32, so web, OTA and downloads cannot stall it.
 // Rules: only the web side changes settings, and takes this lock to do it; the DNS side
 // holds it while deciding and logging. Never hold it across network I/O.
-#if defined(ESP8266)
-struct StateGuard { StateGuard() {} ~StateGuard() {} };   // one thread: nothing to guard
-#else
 #include <mutex>
 static std::mutex stateMutex;
 struct StateGuard { std::lock_guard<std::mutex> held{stateMutex}; };
-#endif
 
-#if defined(ESP8266)
-// The ESP8266EX has no internal temperature sensor. Same name/signature as the ESP32
-// core's temperatureRead() so the stats JSON is identical on both boards.
-static float temperatureRead() { return 0.0f; }
-#endif
 // 64-bit, unlike millis(), which wraps after 49 days and would fake a recent reboot.
 static uint32_t uptimeSeconds() {
-#if defined(ESP8266)
-  return micros64() / 1000000ULL;
-#else
   return esp_timer_get_time() / 1000000LL;
-#endif
 }
 
 // ---------- hashing / matching ----------
@@ -279,10 +251,20 @@ static bool isAllowed(const char* domain) {
 }
 
 // ---------- persistence ----------
-static void saveSet(const DomainSet& set) {
-  File f = LittleFS.open(set.path, "w"); if (!f) return;
-  for (int i = 0; i < set.n; i++) f.println(set.dom[i]);
+// Writes beside the file and renames over it, so a power cut keeps the old one.
+template <typename F> static bool replaceFile(const char* path, F write) {
+  const String next = String(path) + ".new";
+  File f = LittleFS.open(next, "w"); if (!f) return false;
+  const bool whole = write(f);
   f.close();
+  return whole && LittleFS.rename(next, path);
+}
+static bool writeBytes(File& f, const void* data, size_t n) { return f.write((const uint8_t*)data, n) == n; }
+static void saveSet(const DomainSet& set) {
+  replaceFile(set.path, [&](File& f) {
+    for (int i = 0; i < set.n; i++) if (f.println(set.dom[i]) < set.dom[i].length()) return false;
+    return true;
+  });
 }
 static int indexIn(const DomainSet& set, const char* d) {
   for (int i = 0; i < set.n; i++) if (set.dom[i] == d) return i;
@@ -320,9 +302,7 @@ static int nameIndex(const uint8_t* mac) {
   return -1;
 }
 static void saveNames() {
-  File f = LittleFS.open("/names.bin", "w"); if (!f) return;
-  f.write((const uint8_t*)names, numNames * sizeof(DeviceName));
-  f.close();
+  replaceFile("/names.bin", [](File& f) { return writeBytes(f, names, numNames * sizeof(DeviceName)); });
 }
 static void loadNames() {
   numNames = 0; File f = LittleFS.open("/names.bin", "r"); if (!f) return;
@@ -352,14 +332,15 @@ static void loadBanned() {
   f.close();
 }
 static void saveBanned() {                     // web side only, the single writer: no lock to read
-  File f = LittleFS.open("/banned.txt", "w"); if (!f) return;
-  for (int i = 0; i < banned.size(); i++) {
-    const Ban& b = banned.at(i);
-    f.print(IPAddress(b.ip).toString());
-    if (macKnown(b.mac)) { f.print(' '); f.print(macStr(b.mac)); }
-    f.println();
-  }
-  f.close();
+  replaceFile("/banned.txt", [](File& f) {
+    for (int i = 0; i < banned.size(); i++) {
+      const Ban& b = banned.at(i);
+      String line = IPAddress(b.ip).toString();
+      if (macKnown(b.mac)) line += " " + macStr(b.mac);
+      if (f.println(line) < line.length()) return false;
+    }
+    return true;
+  });
 }
 
 // ---------- groups and rules ----------
@@ -375,11 +356,8 @@ static void loadPolicy() {                     // a file of another size is from
   }
   f.close();
 }
-static bool savePolicy() {                     // web side only; replaced atomically
-  File f = LittleFS.open("/policy.new", "w"); if (!f) return false;
-  const bool whole = f.write((const uint8_t*)&policy, sizeof(policy)) == sizeof(policy);
-  f.close();
-  return whole && LittleFS.rename("/policy.new", POLICY_PATH);
+static bool savePolicy() {                     // web side only
+  return replaceFile(POLICY_PATH, [](File& f) { return writeBytes(f, &policy, sizeof(policy)); });
 }
 
 // ---------- history for the graphs ----------
@@ -396,10 +374,7 @@ static void loadFilters() {
   f.close();
 }
 static bool saveFilters() {
-  File f = LittleFS.open("/filters.bin", "w"); if (!f) return false;
-  const bool whole = f.write((const uint8_t*)&filters, sizeof(filters)) == sizeof(filters);
-  f.close();
-  return whole;
+  return replaceFile("/filters.bin", [](File& f) { return writeBytes(f, &filters, sizeof(filters)); });
 }
 
 // ---------- clock ----------
@@ -421,25 +396,19 @@ static void applyZone() {
 static void startClock() {
   File f = LittleFS.open("/tz.txt", "r");
   if (f) { String z = f.readStringUntil('\n'); z.trim(); if (validZone(z.c_str())) timeZone = z; f.close(); }
-#if !defined(ESP8266)
   static char router[16];                      // SNTP keeps the pointer
   strlcpy(router, WiFi.gatewayIP().toString().c_str(), sizeof(router));
   configTzTime(timeZone.length() ? timeZone.c_str() : "UTC0", router, "pool.ntp.org", "time.google.com");
-#endif
   applyZone();
 }
 
 // ---------- client table ----------
 static void getMac(uint32_t ip, uint8_t* mac) {
   memset(mac, 0, 6);
-#if !defined(ESP8266)
   ip4_addr_t ipa; ipa.addr = ip;
   struct eth_addr* eth = nullptr; const ip4_addr_t* ipret = nullptr;
   for (struct netif* nif = netif_list; nif; nif = nif->next)
     if (etharp_find_addr(nif, &ipa, &eth, &ipret) >= 0 && eth) { memcpy(mac, eth->addr, 6); return; }
-#else
-  (void)ip;   // the ESP8266 exposes no ARP table; clients are identified by IP
-#endif
 }
 static Dev* getClient(uint32_t ip) {          // never fails: a full table forgets the quietest
   const uint32_t now = millis();
@@ -498,8 +467,8 @@ static void upstreamLoad() {
 }
 static void upstreamSave() {
   if (upstreamMode == UP_BUILTIN) { LittleFS.remove("/upstream.cfg"); return; }
-  File f = LittleFS.open("/upstream.cfg", "w"); if (!f) return;
-  f.println(upstreamMode == UP_ROUTER ? String("router") : upstreamSaved.toString()); f.close();
+  const String value = upstreamMode == UP_ROUTER ? String("router") : upstreamSaved.toString();
+  replaceFile("/upstream.cfg", [&](File& f) { return f.println(value) >= value.length(); });
 }
 
 // ---------- DNS ----------
@@ -539,25 +508,6 @@ static int peakWaiting = 0;            // the busiest moment since restart
 // One datagram from either side: a client's query, or (upstream) the resolver's reply.
 struct Packet { IPAddress from; uint16_t port; bool upstream; };
 
-#if defined(ESP8266)
-static void reply(const IPAddress& to, uint16_t port, int len) {
-  dnsServer.beginPacket(to, port); dnsServer.write(buf, len); dnsServer.endPacket();
-}
-static void sendUpstream(const IPAddress& to, int len) {
-  upstreamCli.beginPacket(to, UPSTREAM_PORT); upstreamCli.write(buf, len); upstreamCli.endPacket();
-}
-static void listenDns() { dnsServer.begin(DNS_PORT); upstreamCli.begin(0); }
-// Copies the next waiting datagram into buf; 0 when there is none.
-static int nextPacket(Packet& p) {
-  p.upstream = upstreamCli.parsePacket() > 0;
-  if (!p.upstream && dnsServer.parsePacket() <= 0) return 0;
-  WiFiUDP& s = p.upstream ? upstreamCli : dnsServer;
-  p.from = s.remoteIP(); p.port = s.remotePort();
-  const int n = s.read(buf, sizeof(buf));
-  s.flush();                                   // an oversized datagram can't strand the rest
-  return n;
-}
-#else
 // The prebuilt IP stack keeps only six unread datagrams per socket, so bursts of queries,
 // and of the resolver's replies, were lost. A small task above the stack's priority moves
 // each one into a longer buffer the moment it lands.
@@ -611,14 +561,9 @@ static int nextPacket(Packet& p) {
   memcpy(buf, in.data, n);
   return n;
 }
-#endif
 
 static void forwardUpstream(int qlen, int qend, const IPAddress& cip, uint16_t cport, const IPAddress& upstream) {
-#if defined(ESP8266)
-  const uint16_t wid = (uint16_t)ESP.random();   // the ESP8266 core's EspClass has random()
-#else
   const uint16_t wid = (uint16_t)esp_random();    // ESP32's EspClass has no random()
-#endif
   const uint16_t cid = (uint16_t)((buf[0] << 8) | buf[1]);
   pending.add(wid, cid, (uint32_t)cip, cport, buf + 12, qend - 12, millis());
   buf[0] = wid >> 8; buf[1] = wid & 0xFF;
@@ -729,13 +674,11 @@ static bool handleDns() {
   }
   return did;
 }
-#if !defined(ESP8266)
 // Above loop()'s priority: a stuck web request cannot delay a lookup. It must still sleep
 // after every bounded pass, or a flood of queries would starve loop() (web, OTA, BOOT).
 static void dnsTask(void*) {
   for (;;) { handleDns(); vTaskDelay(1); }
 }
-#endif
 
 // ---------- web ----------
 static String jesc(const String& s) { String o; for (char ch : s) { if (ch == '"' || ch == '\\') o += '\\'; o += ch; } return o; }
@@ -909,13 +852,8 @@ static void shiftActivity() {                  // called from loop()
   StateGuard g;
   for (int i = 0; i < numClients; i++) clients[i].activity.shift();
 }
-#if defined(ESP8266)
-static const uint32_t TOTAL_RAM = 81920;
-static uint32_t lowestHeap() { return ESP.getFreeHeap(); }   // the core keeps no low mark
-#else
 static const uint32_t TOTAL_RAM = 327680;
 static uint32_t lowestHeap() { return ESP.getMinFreeHeap(); }
-#endif
 // Called from loop(): records what happened since the previous sample.
 static void sampleHistory() {
   static uint32_t lastBlocked = 0, lastAllowed = 0;
@@ -1023,6 +961,7 @@ static bool addRuleFromRequest() {             // call with the state lock held
     if (until && until <= now.epoch) return false;
     policy.purge(now.epoch);
   }
+  if (days && !timeZone.length()) return false;   // weekly hours would never apply
   const Schedule when = {(uint8_t)days, (uint16_t)start, (uint16_t)stop, from, until};
   return policy.addRule((Action)a, (int)g, mac, web.arg("d").c_str(), when);
 }
@@ -1045,10 +984,7 @@ static void handleTimeZone() {                 // /timezone?tz=PST8PDT,M3.2.0,M1
   const String z = web.arg("tz");
   if (!validZone(z.c_str())) { replyDone(false); return; }
   { StateGuard g; timeZone = z; applyZone(); }
-  File f = LittleFS.open("/tz.txt", "w");
-  const bool saved = f && f.print(z) == z.length();
-  if (f) f.close();
-  replyDone(saved);
+  replyDone(replaceFile("/tz.txt", [&](File& f) { return f.print(z) == z.length(); }));
 }
 static void handleBan() {
   if (!requireAuth()) return;
@@ -1064,11 +1000,7 @@ static void handleBan() {
 // out. The live list is never removed first: with no room for both, the update is refused
 // and the list has to be loaded over USB (pio run -t uploadfs).
 static size_t fsFree() {
-#if defined(ESP8266)
-  FSInfo i; LittleFS.info(i); return i.totalBytes - i.usedBytes;
-#else
   return LittleFS.totalBytes() - LittleFS.usedBytes();
-#endif
 }
 static bool beginBlocklistSwap(size_t expected, String& why) {   // expected = 0 if unknown
   LittleFS.remove("/blocklist.new");
@@ -1132,11 +1064,7 @@ static void handleUpload() {
       upAuthOk = upLogin == Login::Ok;
       if (!upAuthOk) { Serial.println("[ota] blocklist upload: auth/CSRF check failed"); break; }
       upOk = false; upWhy = "";
-#if defined(ESP8266)
-      if (!beginBlocklistSwap(0, upWhy)) break;       // size unknown here: estimated from the live list
-#else
       if (!beginBlocklistSwap(web.clientContentLength(), upWhy)) break;
-#endif
       upFile = LittleFS.open("/blocklist.new", "w");
       if (!upFile) upWhy = "fs open failed";
       Serial.printf("[ota] receiving %s\n", u.filename.c_str());
@@ -1161,35 +1089,25 @@ static void handleUpload() {
 }
 
 // ---------- remote blocklist auto-update ----------
+static const long UPDATE_HOURS_MAX = 720;      // a month; far inside what millis() can count
 static void loadUpdateCfg() {
   File f = LittleFS.open("/update.cfg", "r"); if (!f) return;
   updateUrl = f.readStringUntil('\n'); updateUrl.trim();
-  String iv = f.readStringUntil('\n'); iv.trim(); if (iv.length()) updateIntervalH = iv.toInt();
-  f.close(); if (updateIntervalH < 1) updateIntervalH = 1;
+  String iv = f.readStringUntil('\n'); iv.trim(); if (iv.length()) updateIntervalH = constrain(iv.toInt(), 1L, UPDATE_HOURS_MAX);
+  f.close();
 }
 static void saveUpdateCfg() {
-  File f = LittleFS.open("/update.cfg", "w"); if (!f) return;
-  f.println(updateUrl); f.println(updateIntervalH); f.close();
+  replaceFile("/update.cfg", [](File& f) {
+    return f.println(updateUrl) >= updateUrl.length() && f.println(updateIntervalH) > 0;
+  });
 }
-#if !defined(ESP8266)
 #include "update_roots.h"
-#endif
 static bool fetchBlocklist(String url) {
   url.trim(); if (!url.length()) { updateStatus = "no url set"; return false; }
   if (!url.startsWith("https://")) { updateStatus = "url must be https"; return false; }   // also covers old saved URLs
   Serial.printf("[remote] GET %s\n", url.c_str());
   WiFiClientSecure cs;
-#if defined(ESP8266)
-  // ESP8266 BearSSL: allowSelfSignedCerts() accepts ONLY self-signed certs, and
-  // GitHub's release CDN serves a CA-signed chain -> that call would fail the
-  // handshake. setInsecure() exists in this core and skips verification outright,
-  // which is what the ESP32 build does (blocklist isn't secret).
-  cs.setInsecure();
-  cs.setBufferSizes(8192, 1024);   // trim BearSSL RAM (core default is 16384/512;
-                                    // 2048 would overflow on a ~4 KB cert record)
-#else
   cs.setCACert(UPDATE_ROOTS);      // reject forged servers
-#endif
   HTTPClient http; http.setTimeout(20000);
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);  // GitHub release -> CDN redirect
   if (!http.begin(cs, url)) { updateStatus = "begin failed"; return false; }
@@ -1246,16 +1164,7 @@ static void handleFwUpload() {
     fwAuthOk = fwLogin == Login::Ok && updatesAllowed();
     if (!fwAuthOk) { Serial.println("[fw-ota] rejected: login, CSRF or BOOT not pressed"); return; }
     Serial.printf("[fw-ota] %s\n", u.filename.c_str());
-#if defined(ESP8266)
-    // The ESP8266 Updater stages the image at (end of sketch space - size) and needs a
-    // real size up front: UPDATE_SIZE_UNKNOWN overflows the sector rounding to 0, which
-    // would stage the image on top of the LittleFS partition. Use the free sketch
-    // space instead, exactly like the core's own WebUpdate example.
-    uint32_t sz = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
-    if (!Update.begin(sz)) Update.printError(Serial);
-#else
     if (!Update.begin(UPDATE_SIZE_UNKNOWN)) Update.printError(Serial);
-#endif
   } else if (u.status == UPLOAD_FILE_WRITE) {
     if (!fwAuthOk) return;
     if (Update.write(u.buf, u.currentSize) != u.currentSize) Update.printError(Serial);
@@ -1265,12 +1174,7 @@ static void handleFwUpload() {
     else Update.printError(Serial);
   } else if (u.status == UPLOAD_FILE_ABORTED) {
     if (!fwAuthOk) return;
-#if defined(ESP8266)
-    Update.end(false);   // the ESP8266 Updater has no abort(): end(false) resets the
-                         // updater state without staging the image
-#else
     Update.abort();
-#endif
     fwAuthOk = false;                                    // no reuse by a later request
     Serial.println("[fw-ota] aborted");
   }
@@ -1278,14 +1182,14 @@ static void handleFwUpload() {
 
 // ---------- factory reset: hold BOOT for 5 s while running ----------
 // Not checked at power-on: holding BOOT then puts the chip in download mode.
-#if defined(ESP8266)
-static const int RESET_PIN = 0;     // ESP8266 FLASH button (GPIO0)
-#elif CONFIG_IDF_TARGET_ESP32C3
-static const int RESET_PIN = 9;     // C3 BOOT button
-#else
 static const int RESET_PIN = 0;     // classic ESP32 BOOT button (GPIO9 is a flash pin there)
-#endif
 static void forgetWiFi() { prefs.begin("wifi", false); prefs.clear(); prefs.end(); }
+// Everything an owner chose. The blocklist and the printed setup code stay.
+static void eraseSettings() {
+  for (const char* path : {"/custom.txt", "/allow.txt", "/names.bin", "/banned.txt", "/policy.bin",
+                           "/filters.bin", "/tz.txt", "/upstream.cfg", "/update.cfg"})
+    LittleFS.remove(path);
+}
 static void pollResetButton() {
   static uint32_t since = 0;
   if (updateUntil && !updatesAllowed()) updateUntil = 0;   // expired; also survives millis() wrap
@@ -1298,8 +1202,8 @@ static void pollResetButton() {
   }
   if (!since) since = millis() | 1;
   else if (millis() - since >= 5000) {
-    forgetWiFi(); clearAdminPassword();
-    Serial.println("[reset] WiFi and admin password cleared; release BOOT");
+    forgetWiFi(); clearAdminPassword(); eraseSettings();
+    Serial.println("[reset] WiFi, password and settings cleared; release BOOT");
     while (digitalRead(RESET_PIN) == LOW) delay(10);
     ESP.restart();
   }
@@ -1321,14 +1225,12 @@ static bool connectWiFi() {
   const char* pass = pw.c_str();
   Serial.printf("WiFi: connecting to \"%s\"\n", ssid);
   WiFi.mode(WIFI_STA); WiFi.setSleep(false);
-#if !defined(ESP8266)
   // Mesh networks share one name: look at every channel and join the strongest point,
   // not the first one found. Costs a few seconds at startup.
   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
   WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
-#endif
   WiFi.begin(ssid, pass);
-#if defined(WIFI_TX_POWER) && !defined(ESP8266)
+#if defined(WIFI_TX_POWER)
   WiFi.setTxPower((wifi_power_t)WIFI_TX_POWER);    // e.g. -DWIFI_TX_POWER=WIFI_POWER_8_5dBm
 #endif
   uint32_t t0 = millis();
@@ -1429,19 +1331,13 @@ static void startConfigPortal() {
   char ap[24]; snprintf(ap, sizeof(ap), "C3-AdBlock-%02X%02X", mac[4], mac[5]);
   const char* code = setupCode();                // radio is on: hardware RNG is valid
   portalToken = String((uint32_t)
-#if defined(ESP8266)
-                       ESP.random()
-#else
                        esp_random()
-#endif
                        , HEX);
   WiFi.mode(WIFI_AP);
   if (!WiFi.softAP(ap, code)) {                  // WPA2; never fall back to an open hotspot
     Serial.println("[setup] hotspot failed; restarting"); delay(3000); ESP.restart();
   }
-#if !defined(ESP8266)
   WiFi.setTxPower(WIFI_POWER_8_5dBm);          // the phone is right next to it; also avoids the
-#endif                                         // C3 SuperMini antenna quirk that hides the AP (#50)
   IPAddress apIP = WiFi.softAPIP();
   dnsPortal.start(53, "*", apIP);              // catch-all -> phones pop the captive portal
   web.on("/", handlePortalRoot);
@@ -1464,11 +1360,7 @@ static void startConfigPortal() {
 void setup() {
   Serial.begin(115200); delay(300);
   Serial.println("\n[c3-adblock] booting");
-#if defined(ESP8266)
-  if (!LittleFS.begin()) Serial.println("LittleFS FAILED");  // ESP8266's begin() takes no args and auto-formats
-#else
   if (!LittleFS.begin(true)) Serial.println("LittleFS FAILED");
-#endif
   reopenBlocklist();
   Serial.printf("blocklist: %u domains\n", numHashes);
   loadSet(custom); loadSet(allowed); loadNames(); loadBanned(); loadPolicy(); loadFilters(); loadUpdateCfg(); upstreamLoad();
@@ -1489,14 +1381,11 @@ void setup() {
     Serial.println("[setup] no admin password: blocking works, changes are locked. Hold BOOT 5 s to set one.");
 
   listenDns();
-#if defined(ESP8266)
-  web.collectHeaders(CSRF_HEADER);       // ESP8266's collectHeaders is variadic
-#else
   { const char* hdrs[] = { CSRF_HEADER }; web.collectHeaders(hdrs, 1); }
-#endif  // needed for requireAuth()'s CSRF check
   web.on("/", []() {
     if (!requireLogin()) return;
     web.sendHeader("Content-Encoding", "gzip");
+    web.sendHeader("X-Frame-Options", "DENY");     // no other page may frame the controls
     web.send_P(200, "text/html", (PGM_P)PAGE_GZ, sizeof(PAGE_GZ));
   });
   web.on("/stats.json", handleStats);
@@ -1535,7 +1424,7 @@ void setup() {
       if (u.length() && !u.startsWith("https://")) { web.send(400, "text/plain", "update URL must be https://"); return; }
       updateUrl = u;
     }
-    if (web.hasArg("h")) { updateIntervalH = web.arg("h").toInt(); if (updateIntervalH < 1) updateIntervalH = 1; }
+    if (web.hasArg("h")) updateIntervalH = constrain(web.arg("h").toInt(), 1L, UPDATE_HOURS_MAX);
     saveUpdateCfg(); web.send(200, "text/plain", "ok");
   });
   web.on("/setdns", []() {               // /setdns?ip=x.x.x.x | ?router=1 | ?reset=1 (built-in)
@@ -1560,9 +1449,7 @@ void setup() {
     ArduinoOTA.onError([](ota_error_t e) { if (e == OTA_AUTH_ERROR) lockouts.recordFailure(OTA_CLIENT, millis()); });
     ArduinoOTA.begin();
   }
-#if !defined(ESP8266)
   if (xTaskCreate(dnsTask, "dns", 8192, nullptr, 2, nullptr) != pdPASS) { Serial.println("DNS task FAILED"); ESP.restart(); }
-#endif
   Serial.printf("DNS :53 + dashboard :80%s up\n", hasAdminPassword() ? " + OTA" : "");
 }
 
@@ -1572,11 +1459,7 @@ void loop() {
   shiftActivity();
   if (updatesAllowed() && hasAdminPassword() && !lockouts.isLocked(OTA_CLIENT, millis())) ArduinoOTA.handle();
   web.handleClient();
-#if defined(ESP8266)
-  bool busy = handleDns();
-#else
   const bool busy = false;                 // DNS has its own task
-#endif
   if (!blockingOn && resumeAt && (int32_t)(millis() - resumeAt) >= 0) { blockingOn = true; resumeAt = 0; }
   if (updateUrl.length()) {               // periodic remote blocklist auto-update
     uint32_t now = millis();

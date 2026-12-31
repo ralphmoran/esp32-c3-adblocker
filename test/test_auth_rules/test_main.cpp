@@ -71,8 +71,34 @@ static void test_only_basic_auth_headers_are_accepted() {
   TEST_ASSERT_FALSE(isBasicAuth(""));
 }
 
+static void test_many_addresses_lock_everyone_but_the_signed_in_one() {
+  LockoutTable t;
+  t.recordSuccess(100);
+  for (uint32_t i = 0; i < 20; i++) t.recordFailure(1 + i % 9, 1000 + i);
+  TEST_ASSERT_TRUE(t.isLocked(50, 2000));
+  TEST_ASSERT_FALSE(t.isLocked(100, 2000));
+  TEST_ASSERT_FALSE(t.isLocked(50, 40000));
+}
+
+static void test_slow_mistakes_do_not_lock_everyone() {
+  LockoutTable t;
+  for (uint32_t i = 0; i < 40; i++) t.recordFailure(1000 + i, i * 70000);
+  TEST_ASSERT_FALSE(t.isLocked(50, 40 * 70000));
+}
+
+static void test_an_ended_lock_stays_ended_when_the_clock_wraps() {
+  LockoutTable t;
+  for (int i = 0; i < 5; i++) t.recordFailure(7, 1000);
+  TEST_ASSERT_TRUE(t.isLocked(7, 2000));
+  TEST_ASSERT_FALSE(t.isLocked(7, 40000));
+  TEST_ASSERT_FALSE(t.isLocked(7, 0x90000000u));
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_many_addresses_lock_everyone_but_the_signed_in_one);
+  RUN_TEST(test_slow_mistakes_do_not_lock_everyone);
+  RUN_TEST(test_an_ended_lock_stays_ended_when_the_clock_wraps);
   RUN_TEST(test_only_basic_auth_headers_are_accepted);
   RUN_TEST(test_new_password_rules);
   RUN_TEST(test_same_password);

@@ -20,7 +20,7 @@ inline int truncateReply(uint8_t* reply, int questionLen) {
 }
 
 // The banned devices, kept even while they are away. A ban follows the hardware address;
-// the IP is only used when a MAC is unknown (not learned yet, or the ESP8266).
+// the IP is only used when a MAC is unknown (not learned yet).
 struct Ban { uint8_t mac[6]; uint32_t ip; };
 inline bool macKnown(const uint8_t* m) { return (m[0] | m[1] | m[2] | m[3] | m[4] | m[5]) != 0; }
 

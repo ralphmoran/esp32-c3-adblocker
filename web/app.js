@@ -583,21 +583,30 @@ onClick('filter-table', box => {
   if (box.dataset.filter) act(`/filter?g=${box.dataset.filter}&f=${box.dataset.value}`, box);
 });
 
-$('add-rule').onclick = e => {
+$('add-rule').onclick = async e => {
   const rule = formRule();
   if (!rule.target) return alert('No device or group yet.');
   if (rule.a !== BAN && !rule.d) return alert('Enter a domain.');
   if (!rule.schedule) return alert('Pick the days and times, or a date.');
   const when = Object.entries(rule.schedule).filter(([, value]) => value)
     .map(([key, value]) => `&${key}=${value}`).join('');
-  act(ruleUrl(rule.a, rule.d, rule.target) + when, e.target);
+  const button = e.target;
+  // Weekly hours mean nothing until the board has a time zone: save the one shown.
+  if (rule.schedule.days && !stats.tz) await act('/timezone?tz=' + query($('time-zone').value), button);
+  act(ruleUrl(rule.a, rule.d, rule.target) + when, button);
   $('rule-domain').value = '';
   describeRule();
 };
 
 // ============================== settings ==============================
 // Fields are only refreshed while the user is not typing in them.
-const fill = (id, value) => { if (document.activeElement !== $(id)) $(id).value = value; };
+const fill = (id, value) => {
+  const field = $(id);
+  if (document.activeElement !== field && !field.dataset.edited) field.value = value;
+};
+const SETTING_FIELDS = ['update-url', 'update-hours', 'dns-ip'];
+SETTING_FIELDS.forEach(id => $(id).addEventListener('input', () => $(id).dataset.edited = 1));
+const saved = (...ids) => ids.forEach(id => delete $(id).dataset.edited);
 function drawSettings() {
   fill('update-url', stats.upurl || '');
   fill('update-hours', stats.upiv || 24);
@@ -606,12 +615,16 @@ function drawSettings() {
   $('update-status').textContent = stats.upstat || '—';
 }
 
-$('save-update').onclick = e =>
-  act(`/setupdate?u=${query($('update-url').value.trim())}&h=${parseInt($('update-hours').value) || 24}`, e.target);
+$('save-update').onclick = async e => {
+  await act(`/setupdate?u=${query($('update-url').value.trim())}&h=${parseInt($('update-hours').value) || 24}`, e.target);
+  saved('update-url', 'update-hours');
+};
 $('fetch-now').onclick = e => { $('update-status').textContent = 'fetching...'; act('/fetchnow', e.target); };
 
-function changeDns(url, button) {
-  if (confirm('Change who answers lookups for the whole house?')) act(url, button);
+async function changeDns(url, button) {
+  if (!confirm('Change who answers lookups for the whole house?')) return;
+  await act(url, button);
+  saved('dns-ip');
 }
 $('save-dns').onclick = e => {
   const ip = $('dns-ip').value.trim();

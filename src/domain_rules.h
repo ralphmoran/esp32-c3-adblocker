@@ -39,7 +39,7 @@ inline void cleanName(const char* in, char* out) {          // out: NAME_MAX_LEN
 }
 
 // "aa:bb:cc:dd:ee:ff" only. Hand-rolled: sscanf would cost kilobytes of flash.
-// All zeros means "unknown MAC" (ESP8266), so it is rejected too.
+// All zeros means "unknown MAC", so it is rejected too.
 inline bool parseMac(const char* s, uint8_t* mac) {
   if (strlen(s) != 17) return false;
   uint8_t any = 0;

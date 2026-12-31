@@ -372,7 +372,7 @@ function drawDevices() {
   }), 'no devices yet');
 }
 
-// "#devices/192.168.4.20" opens one device.
+// "#devices/192.168.1.20" opens one device.
 const openDevice = () => (location.hash.match(/^#devices\/([0-9.]+)$/) || [])[1];
 
 const covers = (rule, domain) => domain === rule || domain.endsWith('.' + rule);

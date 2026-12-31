@@ -23,7 +23,10 @@ query in ──▶ extract domain ──▶ FNV-1a hash (+ parent suffixes)
 |---|---|
 | Passwords | Chosen on an encrypted setup page; nothing compiled in |
 | Login | Required everywhere; lockout after five wrong passwords |
-| Dashboard | Tabs, per-device activity, names, allow list, start time, safe buttons |
+| Dashboard | Tabs, gauges, graphs, names, allow list, safe buttons |
+| Filters | Safe search and family filtering per group |
+| WiFi | Joins the strongest access point on mesh networks |
+| Time | From your router, public servers, or your browser |
 | Size | 64 KB freed: compressed page, no C++ exceptions |
 | Bans | Follow the device's MAC, not its IP |
 | Groups and rules | Ban, block or allow by device or group, on a schedule |
@@ -89,9 +92,24 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    C[Change] --> T[pio test -e native] --> B[Build c3, esp32dev, esp8266] --> F[Flash over USB] --> V[Check on the board]
+    C[Change] --> P[Preview web/ changes] --> T[pio test -e native] --> B[Build c3, esp32dev, esp8266] --> F[Flash over USB] --> V[Check on the board]
     B --> CI[GitHub Actions repeats tests and builds]
 ```
+
+## The dashboard
+
+| Tab | Shows |
+|---|---|
+| Overview | Share blocked, temperature, memory, WiFi signal, device load |
+| Devices | Groups, devices, 24-hour activity columns, each device's lookups |
+| Domains | Your allow and block lists |
+| Rules | Schedules with quick starts, group filters, time zone |
+| Settings | Advanced: lists, upstream DNS, firmware, WiFi |
+
+- Temperature and memory are gauges; temperature switches between °C and °F.
+- The blocked-share graph covers 24 hours; WiFi signal is live.
+- Activity columns are lookups per clock hour, on one shared scale.
+- All history lives in memory and clears on restart.
 
 ## Why this is interesting
 
@@ -142,8 +160,8 @@ What changes on the ESP8266 (the C3 and classic-ESP32 builds are untouched):
 
 | | ESP32-C3 | ESP8266 |
 |---|---|---|
-| Flash used | ~1.30 MB of 1.375 MB | ~0.50 MB of a 1,044,464-byte app slot |
-| Static RAM | ~122 KB of 320 KB | ~56 KB of 80 KB |
+| Flash used | ~1.32 MB of 1.375 MB | ~0.54 MB of a 1,044,464-byte app slot |
+| Static RAM | ~133 KB of 320 KB | ~61 KB of 80 KB |
 | Flash index (`INDEX_ENTRIES`) | 2048 | 1024 |
 | Hash cache (`CACHE_SIZE`) | 256 | 64 |
 | Tracked clients / custom domains | 96 / 200 | 32 / 50 |
@@ -290,6 +308,7 @@ passwords lock that client out for 30 seconds. State-changing endpoints:
 - `/upload`, `/update` (blocklist and firmware OTA)
 - `/setupdate`, `/fetchnow`
 - `/allow`, `/unallow`, `/name`, `/pause`, `/resume`, `/setdns`
+- `/group`, `/assign`, `/rule`, `/filter`, `/timezone`, `/time`
 
 The dashboard also lists recently blocked domains (RAM only), keeps an allow list that
 overrides every blocklist, and lets you name devices.
@@ -417,12 +436,22 @@ Know these before relying on it.
 - ESP32 limits: 96 devices, 32 names, 32 bans, 200 entries per list.
 - Device counts and pause state reset on reboot.
 
+**Filters and schedules**
+- Safe search exists only for Google, YouTube, Bing and DuckDuckGo.
+- DuckDuckGo's `html`, `lite` and `start` pages: enforcement unverified.
+- The family filter is Cloudflare's list; you can't edit it.
+- Weekly rules don't apply until the board knows the time.
+- Devices cache addresses, so changes can lag a few minutes.
+
 **Dashboard**
+- Graphs and activity clear on restart.
 - *Started* shows when the board rebooted, not why.
 - Table rows redraw every 3 seconds, so a busy button may look enabled.
 
 ## Gotchas (learned the hard way)
 
+- **Mesh WiFi:** the access point is chosen when connecting, not later.
+- **Antenna:** boards needing one show weak, jumping signal without it.
 - **Firmware over WiFi:** tap `BOOT`; holding it 5 seconds erases WiFi and password.
 - **iPhones:** Connectivity Assist loads blocked pages over cellular. Turn it off.
 - **Unblocking** can take a minute, because devices cache blocked answers.
@@ -448,6 +477,7 @@ Know these before relying on it.
 - ✅ Web dashboard — per-device activity, bans, names, block and allow lists
 - ✅ Gauges for temperature and memory; graphs for blocking, signal, device activity
 - ✅ Device groups and scheduled ban, block and allow rules
+- ✅ Safe search and family filtering per group
 - ✅ mDNS (`c3adblock.local`) for discovery
 - ✅ OTA — firmware + blocklist update over WiFi, plus scheduled remote blocklist pulls
 - ✅ Captive-portal WiFi setup (no hardcoded creds)

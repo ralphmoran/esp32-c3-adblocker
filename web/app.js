@@ -139,8 +139,10 @@ function drawGraph(id, points, { min, max, unit }) {
     return;
   }
   const W = 420, H = 130, LEFT = 30, RIGHT = 8, TOP = 8, BOTTOM = 16;
-  const low = min ?? Math.floor(Math.min(...known.map(p => p.value)) - 2);
-  const high = max ?? Math.ceil(Math.max(...known.map(p => p.value)) + 2);
+  // A given range is the usual one; it stretches so no reading is ever drawn off the graph.
+  const values = known.map(p => p.value);
+  const low = min === undefined ? Math.floor(Math.min(...values) - 2) : Math.min(min, ...values);
+  const high = max === undefined ? Math.ceil(Math.max(...values) + 2) : Math.max(max, ...values);
   const start = points[0].time, end = points[points.length - 1].time;
   const x = time => LEFT + (W - LEFT - RIGHT) * (time - start) / (end - start || 1);
   const y = value => TOP + (H - TOP - BOTTOM) * (1 - (value - low) / (high - low || 1));

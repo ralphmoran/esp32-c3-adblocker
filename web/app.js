@@ -244,7 +244,7 @@ function columns(counts, most, width, height) {
   return counts.map((n, i) => {
     const tall = n ? Math.max(2, n / most * height) : 1;
     const x = (i * slot).toFixed(1), wide = (slot - 1).toFixed(1);
-    return `<g data-text="${columnText(n, counts.length - 1 - i)}"><title>${columnText(n, counts.length - 1 - i)}</title>
+    return `<g class=hour data-text="${columnText(n, counts.length - 1 - i)}"><title>${columnText(n, counts.length - 1 - i)}</title>
       <rect class=hit x=${x} y=0 width=${slot.toFixed(1)} height=${height} />
       <rect class="${n ? 'column' : 'base'}" x=${x} y=${(height - tall).toFixed(1)} width=${wide} height=${tall.toFixed(1)} /></g>`;
   }).join('');

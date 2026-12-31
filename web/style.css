@@ -102,7 +102,7 @@ section.on { display: block; }
 .axis { display: block; width: 100%; height: auto; }
 .axis .column { fill: var(--series); }
 .hit { fill: transparent; }
-.axis g:hover .column, .bars g:hover .column { opacity: .6; }
+.hour:hover .column { opacity: .6; }          /* one column, not the group holding them all */
 .axis .base { fill: var(--line); }
 .axis .hit { fill: transparent; }
 .axis .readout { min-height: 18px; }

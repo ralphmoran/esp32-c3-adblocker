@@ -94,6 +94,34 @@
     </div>
   </div>
 
+  <div class=charts>
+    <div class=panel>
+      <div class=head><h2>Health</h2></div>
+      <div id=reply-gauge></div>
+      <div class=mut>Time the upstream resolver takes to answer, middle of the last 15.</div>
+      <ul class=rows>
+        <li>Internet lookups <b id=health-state></b></li>
+        <li>Unanswered <b id=health-lost></b></li>
+        <li>Last restart <b id=health-restart></b></li>
+      </ul>
+      <div class=mut>Not answering? Check your router and internet first.</div>
+    </div>
+
+    <div class=panel>
+      <h2>Board temperature</h2>
+      <div id=temperature-gauge></div>
+      <div class=mut id=temperature-note></div>
+      <button id=unit-button>Show °F</button>
+    </div>
+
+    <div class=panel>
+      <h2>Memory</h2>
+      <div id=memory-gauge></div>
+      <div class=mut id=memory-note></div>
+      <div class=mut>Buffers are reserved at start, so this barely moves.</div>
+    </div>
+  </div>
+
   <div class=dash>
     <div class=panel>
       <div class=head><h2>Recently blocked</h2></div>
@@ -132,32 +160,6 @@
   </div>
 
   <div class=charts>
-    <div class=panel>
-      <div class=head><h2>Health</h2></div>
-      <div id=reply-gauge></div>
-      <div class=mut>Time the upstream resolver takes to answer, middle of the last 15.</div>
-      <ul class=rows>
-        <li>Internet lookups <b id=health-state></b></li>
-        <li>Unanswered <b id=health-lost></b></li>
-        <li>Last restart <b id=health-restart></b></li>
-      </ul>
-      <div class=mut>Not answering? Check your router and internet first.</div>
-    </div>
-
-    <div class=panel>
-      <h2>Board temperature</h2>
-      <div id=temperature-gauge></div>
-      <div class=mut id=temperature-note></div>
-      <button id=unit-button>Show °F</button>
-    </div>
-
-    <div class=panel>
-      <h2>Memory</h2>
-      <div id=memory-gauge></div>
-      <div class=mut id=memory-note></div>
-      <div class=mut>Buffers are reserved at start, so this barely moves.</div>
-    </div>
-
     <div class=panel>
       <div class=head><h2>Schedule</h2><a href=#rules>Manage</a></div>
       <div class=week id=week></div>

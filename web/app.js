@@ -35,7 +35,7 @@ const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const BAN = 0, BLOCK = 1, ALLOW = 2; // rule actions
 // Why a lookup ended as it did, in the board's order (see Outcome in domain_rules.h).
 const WHY = ['Allowed', 'Allowed · paused', 'Allowed · your list', 'Allowed · by rule', 'Allowed · family filter',
-  'Safe search', 'Blocked · family filter', 'Blocked · list', 'Blocked · rule', 'Blocked · banned'];
+  'Safe search', 'Blocked · family filter', 'Blocked · blocklist', 'Blocked · your list', 'Blocked · rule', 'Blocked · banned'];
 const FAMILY_BLOCKED = WHY.indexOf('Blocked · family filter');
 const SAFE_SEARCH = 1, FAMILY = 2;   // group filter switches
 

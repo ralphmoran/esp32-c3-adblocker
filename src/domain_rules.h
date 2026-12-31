@@ -60,7 +60,7 @@ inline bool parseMac(const char* s, uint8_t* mac) {
 // everything from FamilyBlocked on means the device was refused.
 enum class Outcome : uint8_t {
   Allowed, Paused, OnAllowList, AllowedByRule, FamilyChecked, SafeSearch,
-  FamilyBlocked, ListBlocked, RuleBlocked, Banned
+  FamilyBlocked, ListBlocked, OwnListBlocked, RuleBlocked, Banned
 };
 inline bool isRefused(Outcome o) { return o >= Outcome::FamilyBlocked; }
 

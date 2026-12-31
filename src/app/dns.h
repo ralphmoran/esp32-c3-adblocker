@@ -172,11 +172,11 @@ static void answerQuery(const Packet& p, int qlen) {
     const Verdict rule = policy.ruleCount() ? policy.judge(c->mac, dl ? domain : "", clockNow()) : Verdict::None;
     bool ban = rule == Verdict::Banned || banned.has(c->mac, (uint32_t)cip);
     bool ruled = !ban && rule == Verdict::Blocked;
-    bool listed = !ban && rule == Verdict::None && blockingOn && dl && !isAllowed(domain) && (numHashes || custom.n) && isBlocked(domain);
+    bool listed = !ban && rule == Verdict::None && blockingOn && dl && !covers(allowed, domain) && (numHashes || custom.n) && isBlocked(domain);
     blocked = ban || ruled || listed;
-    Outcome outcome = ban ? Outcome::Banned : ruled ? Outcome::RuleBlocked : listed ? Outcome::ListBlocked
+    Outcome outcome = ban ? Outcome::Banned : ruled ? Outcome::RuleBlocked : listed ? (covers(custom, domain) ? Outcome::OwnListBlocked : Outcome::ListBlocked)
                     : rule == Verdict::Allowed ? Outcome::AllowedByRule : !blockingOn ? Outcome::Paused
-                    : dl && isAllowed(domain) ? Outcome::OnAllowList : Outcome::Allowed;
+                    : dl && covers(allowed, domain) ? Outcome::OnAllowList : Outcome::Allowed;
     if (blocked) { totalBlocked++; c->blocked++; }
     else         { totalAllowed++; c->allowed++; }
     c->activity.count();

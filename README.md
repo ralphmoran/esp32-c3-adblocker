@@ -110,6 +110,26 @@ flowchart LR
 - Activity columns are lookups per clock hour, on one shared scale.
 - All history lives in memory and clears on restart.
 
+### What the Result column means
+
+*Devices → Activity* shows the latest lookup of each name, and why it ended that way.
+
+| Label | Meaning |
+|---|---|
+| `Allowed` | Nothing matched |
+| `Allowed · paused` | Blocking was paused, so the lists were not applied |
+| `Allowed · your list` | On your allowed domains |
+| `Allowed · by rule` | An allow rule covers this device or group |
+| `Allowed · family filter` | Sent to the family resolver, which did not refuse it |
+| `Safe search` | Redirected to the search site's restricted version |
+| `Blocked · family filter` | The family resolver refused it |
+| `Blocked · blocklist` | On the downloaded blocklist |
+| `Blocked · your list` | On your blocked domains |
+| `Blocked · rule` | A block rule for this device, group or schedule |
+| `Blocked · banned` | The device is banned from all lookups |
+
+A note saying `blocked from now on` means the next lookup will be refused.
+
 ## Why this is interesting
 
 Most ESP32 DNS sinkholes load the blocklist (domain *strings*) into RAM, so they

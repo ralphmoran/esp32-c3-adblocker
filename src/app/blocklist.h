@@ -102,11 +102,11 @@ static bool isBlocked(const char* domain) {
   return false;
 }
 
-// An allowed domain also allows its subdomains, mirroring how blocking matches.
-static bool isAllowed(const char* domain) {
-  if (!allowed.n) return false;                    // the usual case costs one compare
+// True when the set names this domain or a parent of it, mirroring how blocking matches.
+static bool covers(const DomainSet& set, const char* domain) {
+  if (!set.n) return false;                        // the usual case costs one compare
   for (const char* p = domain; p && *p;) {
-    if (contains(allowed, fnv40(p, strlen(p)))) return true;
+    if (contains(set, fnv40(p, strlen(p)))) return true;
     const char* dot = strchr(p, '.'); p = dot ? dot + 1 : nullptr;
   }
   return false;

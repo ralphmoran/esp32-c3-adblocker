@@ -3,7 +3,7 @@
 
 // ============================== settings ==============================
 const REFRESH_MS = 3000;
-const HISTORY_REFRESH_MS = 3000;
+const HISTORY_REFRESH_MS = 60000;    // the board adds a point every 5 minutes
 const ACTIVITY_REFRESH_MS = 3000; // 15000;
 const LIVE_POINTS = 200;             // 10 minutes of 3-second readings
 const ROWS_PER_PAGE = 10;
@@ -68,6 +68,7 @@ async function act(url, button) {
     try {
       const response = await fetch(url, { headers: HEADERS });
       if (!response.ok) alert('✗ ' + await response.text());
+      document.querySelectorAll('tbody').forEach(body => delete body.shown);
       await load();
     } finally {
       inFlight.delete(url);
@@ -94,8 +95,10 @@ function showRows(id, rows, emptyText) {
 
   const last = Math.max(0, Math.ceil(rows.length / ROWS_PER_PAGE) - 1);
   const page = pages[id] = Math.min(pages[id] || 0, last);
-  table.tBodies[0].innerHTML =
-    rows.slice(page * ROWS_PER_PAGE, (page + 1) * ROWS_PER_PAGE).join('') || `<tr><td class=mut>${emptyText}</td></tr>`;
+  // Unchanged rows are left alone, so a click is never lost to a redraw.
+  const body = table.tBodies[0];
+  const content = rows.slice(page * ROWS_PER_PAGE, (page + 1) * ROWS_PER_PAGE).join('') || `<tr><td class=mut>${emptyText}</td></tr>`;
+  if (body.shown !== content) body.innerHTML = body.shown = content;
 
   let bar = $(id + '-pager');
   if (!bar) {
@@ -699,7 +702,9 @@ function showTab() {
   $('device-list').hidden = !!openDevice();
   $('device-detail').hidden = !openDevice();
   pages['activity-table'] = 0;
-  $('activity-table').tBodies[0].innerHTML = '';
+  const lookups = $('activity-table').tBodies[0];
+  lookups.innerHTML = '';
+  delete lookups.shown;
   $('device-title').textContent = '';
   $('device-chart').innerHTML = '';
   activityLoaded = 0;
@@ -718,9 +723,11 @@ async function load() {
   await loadGraphs();
 }
 function refresh() {
+  if (document.hidden) return;       // a tab nobody is looking at costs the board nothing
   load().then(() => $('offline').style.display = 'none', () => $('offline').style.display = 'block');
 }
 
+document.addEventListener('visibilitychange', refresh);
 addEventListener('hashchange', () => { showTab(); refresh(); });
 showTab();
 refresh();

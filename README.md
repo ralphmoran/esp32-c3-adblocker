@@ -233,6 +233,7 @@ The dashboard at **http://c3adblock.local** does it all:
   `https://github.com/ralphmoran/esp32-c3-adblocker/releases/download/blocklist/blocklist.bin`
 - **Firmware** — tap the board's `BOOT` button once (XIAO: `B`, beside the USB plug; do not
   hold), then within 5 minutes upload `.pio/build/c3/firmware.bin` under *Firmware update*.
+  The same tap lifts the sign-in slowdown that wrong guesses from others cause.
   To watch the board meanwhile, connect USB and run `pio device monitor`. Or push over WiFi from the CLI:
   ```bash
   pio run -t upload --upload-port c3adblock.local --upload-protocol espota
@@ -397,7 +398,7 @@ Know these before relying on it.
 
 - **Mesh WiFi:** the access point is chosen when connecting, not later.
 - **Antenna:** boards needing one show weak, jumping signal without it.
-- **Firmware over WiFi:** tap `BOOT`; holding it 5 seconds erases WiFi and password.
+- **Firmware over WiFi:** tap `BOOT`; holding it 5 seconds erases WiFi, password and settings.
 - **iPhones:** Connectivity Assist loads blocked pages over cellular. Turn it off.
 - **Unblocking** can take a minute, because devices cache blocked answers.
 - **`0.0.0.0` on a computer** may show your own local web server.

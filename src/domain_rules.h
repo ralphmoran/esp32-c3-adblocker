@@ -63,7 +63,7 @@ inline bool parseMac(const char* s, uint8_t* mac) {
 template <int N>
 class QueryLog {
 public:
-  struct Entry { char domain[DOMAIN_MAX + 1]; bool blocked; uint32_t ip, when, count; };
+  struct Entry { char domain[DOMAIN_MAX + 1]; bool blocked; uint16_t count; uint32_t ip, when; };
 
   void add(const char* raw, uint32_t ip, bool blocked, uint32_t now) {
     char d[DOMAIN_MAX + 1];
@@ -77,7 +77,8 @@ public:
       memcpy(entries[slot].domain, d, sizeof(d));
       entries[slot].blocked = blocked; entries[slot].ip = ip; entries[slot].count = 0;
     }
-    entries[slot].when = now; entries[slot].count++;
+    entries[slot].when = now;
+    if (entries[slot].count < UINT16_MAX) entries[slot].count++;   // stops there, never wraps to 0
   }
   int size() const { return used; }
   const Entry& at(int i) const { return entries[i]; }

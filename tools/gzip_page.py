@@ -7,6 +7,18 @@ import gzip
 import os
 
 
+def compact(text):
+    """Drops indentation, blank lines and whole-line comments. Line breaks stay, so
+    scripts and on-screen spacing behave exactly as before."""
+    def keep(line):
+        comment = (line.startswith("//")
+                   or line.startswith("/*") and line.endswith("*/")
+                   or line.startswith("<!--") and line.endswith("-->") and not line.endswith((".css -->", ".js -->")))
+        return line and not comment
+
+    return "".join(line + "\n" for line in map(str.strip, text.split("\n")) if keep(line))
+
+
 def page(web_dir):
     """index.html with the stylesheet and script put where their markers are."""
     def read(name):
@@ -19,7 +31,7 @@ def page(web_dir):
         if html.count(marker) != 1:
             raise ValueError("index.html needs exactly one " + marker)
         html = html.replace(marker, "<%s>\n%s</%s>" % (tag, read(name), tag))
-    return html
+    return compact(html)
 
 
 def header(html):

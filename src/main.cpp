@@ -21,7 +21,8 @@
   #include "freertos/message_buffer.h"
   #include "lwip/netif.h"
 #include "auth.h"              // stored admin password + setup code (nothing compiled in)
-#include "domain_rules.h"      // domain/name validation + recent-blocked ring
+#include "domain_rules.h"
+#include "list_rules.h"      // domain/name validation + recent-blocked ring
 #include "dns_rules.h"         // queries waiting for the upstream reply
 #include <sys/time.h>
 #include "history.h"           // graph samples
@@ -60,13 +61,18 @@ static const uint64_t HASH_MASK = (1ULL << (HASH_BYTES * 8)) - 1;
 WebServer web(80);
 File blocklist;
 uint32_t numHashes = 0, totalBlocked = 0, totalAllowed = 0;
-uint8_t buf[1536];   // fits any non-fragmented UDP reply (EDNS answers can exceed 512)
+
+static const int MAX_UDP_REPLY = 1460;   // longer replies are cut, and flagged as truncated
+struct Stored { uint32_t ip; uint16_t port; uint8_t upstream; uint8_t data[MAX_UDP_REPLY + 1]; };
+// The datagram the DNS task is working on; answers are built in place, so there is one copy.
+static Stored current;
+static uint8_t* const buf = current.data;
 
 // first-level flash index (sorted sample hashes) + small direct-mapped cache
 static uint8_t blIndex[INDEX_ENTRIES][HASH_BYTES];
-static uint8_t cacheKey[CACHE_SIZE][HASH_BYTES];
-static uint8_t cacheRes[CACHE_SIZE];
-static uint8_t cacheValid[CACHE_SIZE];
+static uint32_t cacheKey[CACHE_SIZE];     // the hash bits the slot number does not already give
+static uint8_t cacheState[CACHE_SIZE];    // 0 empty, 1 allowed, 2 blocked
+static_assert(HASH_BYTES <= 5 && CACHE_SIZE >= 256, "a cache key must fit 32 bits");
 static uint8_t rangeBuf[MAX_RANGE * HASH_BYTES];
 
 #ifndef MAX_CLIENTS
@@ -80,15 +86,15 @@ static const int ACTIVITY_LEN = 24;   // 24 hourly counts per device, under 5 KB
 struct Dev { uint32_t ip; uint8_t mac[6]; uint32_t blocked, allowed, lastSeen; Buckets<ACTIVITY_LEN> activity; };
 Dev clients[MAX_CLIENTS]; int numClients = 0;
 
-struct DomainSet {           // user-managed domains, persisted one per line
+struct DomainSet {           // user-managed domains: text in flash (one per line), hashes here
   const char* path;
-  String dom[MAX_CUSTOM]; uint64_t hash[MAX_CUSTOM] = {}; int n = 0;
+  uint64_t hash[MAX_CUSTOM] = {}; int n = 0;
   explicit DomainSet(const char* file) : path(file) {}
 };
 DomainSet custom("/custom.txt");    // always blocked
 DomainSet allowed("/allow.txt");    // never blocked (overrides every list)
 #ifndef QUERY_LOG_SIZE
-#define QUERY_LOG_SIZE 300   // about 116 bytes each, reserved at boot; shared fairly between devices
+#define QUERY_LOG_SIZE 300   // about 112 bytes each, reserved at boot; shared fairly between devices
 #endif
 QueryLog<20> recentBlocked;           // kept apart so allowed traffic cannot push blocks out
 QueryLog<QUERY_LOG_SIZE> queries;     // everything, for the Activity tab
@@ -149,7 +155,7 @@ static inline void packHash(uint64_t h, uint8_t* b) {
   for (int k = 0; k < HASH_BYTES; k++) { b[k] = (uint8_t)h; h >>= 8; }
 }
 
-static void clearCache() { for (int i = 0; i < CACHE_SIZE; i++) cacheValid[i] = 0; }
+static void clearCache() { memset(cacheState, 0, sizeof(cacheState)); }
 static void buildFlashIndex(uint32_t count) {
   if (!blocklist || count == 0) return;
   for (int i = 0; i < INDEX_ENTRIES; i++) {
@@ -215,17 +221,11 @@ static bool contains(const DomainSet& set, uint64_t h) { for (int i = 0; i < set
 // checked uncached (a short linear scan) to avoid serving stale answers.
 static bool isBlockedHash(uint64_t h) {
   if (contains(custom, h)) return true;
-  uint32_t slot = h & (CACHE_SIZE - 1);
-  if (cacheValid[slot]) {
-    uint8_t want[HASH_BYTES]; packHash(h, want);
-    bool same = true;
-    for (int k = 0; k < HASH_BYTES; k++) if (cacheKey[slot][k] != want[k]) { same = false; break; }
-    if (same) return cacheRes[slot] != 0;
-  }
-  bool res = inFlash(h);
-  cacheValid[slot] = 1;
-  cacheRes[slot] = res ? 1 : 0;
-  packHash(h, cacheKey[slot]);
+  const uint32_t slot = h & (CACHE_SIZE - 1), key = (uint32_t)(h >> 8);
+  if (cacheState[slot] && cacheKey[slot] == key) return cacheState[slot] == 2;
+  const bool res = inFlash(h);
+  cacheKey[slot] = key;
+  cacheState[slot] = res ? 2 : 1;
   return res;
 }
 
@@ -260,39 +260,51 @@ template <typename F> static bool replaceFile(const char* path, F write) {
   return whole && LittleFS.rename(next, path);
 }
 static bool writeBytes(File& f, const void* data, size_t n) { return f.write((const uint8_t*)data, n) == n; }
-static void saveSet(const DomainSet& set) {
-  replaceFile(set.path, [&](File& f) {
-    for (int i = 0; i < set.n; i++) if (f.println(set.dom[i]) < set.dom[i].length()) return false;
-    return true;
+// Copies the saved list without `skip`, then appends `extra`. Either may be null.
+static bool rewriteList(const DomainSet& set, const char* skip, const char* extra) {
+  return replaceFile(set.path, [&](File& f) {
+    if (set.n) {
+      File old = LittleFS.open(set.path, "r");
+      if (!old || !forEachEntry(old, [&](const char* d) { return (skip && !strcmp(d, skip)) || f.println(d) >= strlen(d); }))
+        return false;
+    }
+    return !extra || f.println(extra) >= strlen(extra);
   });
 }
-static int indexIn(const DomainSet& set, const char* d) {
-  for (int i = 0; i < set.n; i++) if (set.dom[i] == d) return i;
+static int indexIn(const DomainSet& set, uint64_t h) {
+  for (int i = 0; i < set.n; i++) if (set.hash[i] == h) return i;
   return -1;
 }
 static bool removeDomain(DomainSet& set, const String& raw) {
   char d[DOMAIN_MAX + 1];
   if (!normalizeDomain(raw.c_str(), d)) return false;
-  int i = indexIn(set, d); if (i < 0) return false;
-  { StateGuard g;
-    for (; i < set.n - 1; i++) { set.dom[i] = set.dom[i + 1]; set.hash[i] = set.hash[i + 1]; }
-    set.n--; }
-  saveSet(set); return true;
-}
-static bool insertDomain(DomainSet& set, const String& raw) {   // RAM only
-  char d[DOMAIN_MAX + 1];
-  if (!normalizeDomain(raw.c_str(), d) || set.n >= MAX_CUSTOM) return false;
-  if (indexIn(set, d) >= 0) return true;
+  int i = indexIn(set, fnv40(d, strlen(d)));
+  if (i < 0 || !rewriteList(set, d, nullptr)) return false;
   StateGuard g;
-  set.dom[set.n] = d; set.hash[set.n] = fnv40(d, strlen(d)); set.n++; return true;
+  set.hash[i] = set.hash[--set.n];
+  return true;
+}
+static void rememberDomain(DomainSet& set, const char* d) {     // RAM only
+  const uint64_t h = fnv40(d, strlen(d));
+  if (set.n >= MAX_CUSTOM || indexIn(set, h) >= 0) return;
+  StateGuard g;
+  set.hash[set.n++] = h;
 }
 static bool addDomain(DomainSet& set, const String& raw) {
-  if (!insertDomain(set, raw)) return false;
-  saveSet(set); return true;
+  char d[DOMAIN_MAX + 1];
+  if (!normalizeDomain(raw.c_str(), d)) return false;
+  if (indexIn(set, fnv40(d, strlen(d))) >= 0) return true;
+  if (set.n >= MAX_CUSTOM || !rewriteList(set, nullptr, d)) return false;
+  rememberDomain(set, d);
+  return true;
 }
 static void loadSet(DomainSet& set) {
   set.n = 0; File f = LittleFS.open(set.path, "r"); if (!f) return;
-  while (f.available() && set.n < MAX_CUSTOM) { String l = f.readStringUntil('\n'); l.trim(); insertDomain(set, l); }
+  forEachEntry(f, [&](const char* line) {
+    char d[DOMAIN_MAX + 1];
+    if (normalizeDomain(line, d)) rememberDomain(set, d);
+    return true;
+  });
   f.close();
 }
 
@@ -497,7 +509,6 @@ static int buildFailure(int qend) {
   return qend;
 }
 // Forwarding never waits: the query is remembered and its reply relayed when it arrives.
-static const int MAX_UDP_REPLY = 1460;   // longer replies are cut, and flagged as truncated
 static const int MAX_QUERY = 512;        // queries are tiny; anything longer is dropped
 #ifndef MAX_PENDING
 #define MAX_PENDING 64         // lookups awaiting the resolver
@@ -512,7 +523,6 @@ struct Packet { IPAddress from; uint16_t port; bool upstream; };
 // and of the resolver's replies, were lost. A small task above the stack's priority moves
 // each one into a longer buffer the moment it lands.
 static const size_t INBOX_BYTES = 8192;        // about a hundred queries; RAM is better left to the network
-struct Stored { uint32_t ip; uint16_t port; uint8_t upstream; uint8_t data[MAX_UDP_REPLY + 1]; };
 static MessageBufferHandle_t inbox;            // one writer (receiveTask), one reader (dnsTask)
 static int dnsSock = -1, upSock = -1;
 
@@ -553,13 +563,10 @@ static void listenDns() {
   }
 }
 static int nextPacket(Packet& p) {
-  static Stored in;
-  const size_t got = xMessageBufferReceive(inbox, &in, sizeof(in), 0);
+  const size_t got = xMessageBufferReceive(inbox, &current, sizeof(current), 0);
   if (got <= offsetof(Stored, data)) return 0;
-  const int n = got - offsetof(Stored, data);
-  p.from = IPAddress(in.ip); p.port = in.port; p.upstream = in.upstream;
-  memcpy(buf, in.data, n);
-  return n;
+  p.from = IPAddress(current.ip); p.port = current.port; p.upstream = current.upstream;
+  return got - offsetof(Stored, data);
 }
 
 static void forwardUpstream(int qlen, int qend, const IPAddress& cip, uint16_t cport, const IPAddress& upstream) {
@@ -708,6 +715,12 @@ static String htmlEscape(const String& s) {
 // ---------- login ----------
 static const char* ADMIN_USER = "admin";
 static LockoutTable lockouts;
+// A short BOOT press proves someone is at the board: it opens network updates and lifts the
+// brake that strangers' wrong guesses put on new sign-ins.
+static const uint32_t UPDATE_WINDOW_MS = 300000;
+static uint32_t updateUntil = 0;                        // 0 = closed
+static bool updatesAllowed() { return updateUntil && (int32_t)(updateUntil - millis()) > 0; }
+static bool mayTry(uint32_t ip) { return updatesAllowed() || lockouts.takeTurn(ip, millis()); }
 static const uint32_t OTA_CLIENT = 1;   // lockout key for OTA (never a real client address)
 enum class Login { Ok, NoPassword, Locked, Denied };
 
@@ -716,7 +729,7 @@ static Login checkLogin() {
   const uint32_t ip = (uint32_t)web.client().remoteIP();
   if (lockouts.isLocked(ip, millis())) return Login::Locked;
   if (!web.hasHeader("Authorization")) return Login::Denied;   // a browser's first try: not a failure
-  if (!lockouts.takeTurn(ip, millis())) return Login::Locked;  // only real attempts use a turn
+  if (!mayTry(ip)) return Login::Locked;                       // only real attempts use a turn
   if (isBasicAuth(web.header("Authorization").c_str()) && web.authenticate(ADMIN_USER, adminPassword())) { lockouts.recordSuccess(ip); return Login::Ok; }
   lockouts.recordFailure(ip, millis());
   return Login::Denied;
@@ -772,10 +785,17 @@ static void handleQueries() {
   out.add("]");
   out.end();
 }
-static bool setItem(const DomainSet& set, int i, String& s) {
-  if (i >= set.n) return false;
-  s = "\"" + jesc(set.dom[i]) + "\"";
-  return true;
+static void listArray(Chunked& out, const DomainSet& set) {   // read from flash, no lock: web side writes
+  if (!set.n) return;
+  File f = LittleFS.open(set.path, "r"); if (!f) return;
+  bool first = true;
+  forEachEntry(f, [&](const char* d) {
+    String item = first ? "\"" : ",\"";
+    item += jesc(d); item += '"';
+    out.add(item);
+    first = false;
+    return true;
+  });
 }
 static bool clientItem(int i, String& s) {
   if (i >= numClients) return false;
@@ -889,9 +909,9 @@ static void handleStats() {
   out.add("]," + clockPart + ",\"groups\":[" + groups + "],\"rules\":[");
   out.array(ruleItem);
   out.add("],\"custom\":[");
-  out.array([](int i, String& s) { return setItem(custom, i, s); });
+  listArray(out, custom);
   out.add("],\"allow\":[");
-  out.array([](int i, String& s) { return setItem(allowed, i, s); });
+  listArray(out, allowed);
   out.add("],\"recent\":[");
   out.array([](int i, String& s) { if (i >= recentBlocked.size()) return false; s = entryJson(recentBlocked.at(i)); return true; });
   out.add("]}");
@@ -1137,9 +1157,6 @@ static bool fetchBlocklist(String url) {
 
 // ---------- network firmware updates: only after someone presses BOOT ----------
 // A stolen password alone must not be enough to replace the firmware.
-static const uint32_t UPDATE_WINDOW_MS = 300000;
-static uint32_t updateUntil = 0;                        // 0 = closed
-static bool updatesAllowed() { return updateUntil && (int32_t)(updateUntil - millis()) > 0; }
 
 // ---------- firmware OTA (browser upload of firmware.bin -> reboot) ----------
 static Login fwLogin = Login::Denied;
@@ -1201,7 +1218,7 @@ static void pollResetButton() {
   if (digitalRead(RESET_PIN) != LOW) {
     if (since && (int32_t)(millis() - since) >= 50) {      // a short press, debounced
       updateUntil = (millis() + UPDATE_WINDOW_MS) | 1;
-      Serial.println("[ota] network firmware updates open for 5 minutes");
+      Serial.println("[ota] network firmware updates open for 5 minutes; sign-in brake off");
     }
     since = 0; return;
   }
@@ -1299,7 +1316,7 @@ static void handleWifiSave() {
   if (hasAdminPassword()) {
     const uint32_t ip = (uint32_t)web.client().remoteIP();
     if (lockouts.isLocked(ip, millis())) { sendPortalPage(429, "Too many wrong passwords. Wait 30 seconds."); return; }
-    if (!lockouts.takeTurn(ip, millis())) { sendPortalPage(429, "Busy. Try again in a few seconds."); return; }
+    if (!mayTry(ip)) { sendPortalPage(429, "Busy. Try again in a few seconds."); return; }
     if (!samePassword(admin.c_str(), adminPassword())) { lockouts.recordFailure(ip, millis()); sendPortalPage(403, "Wrong admin password."); return; }
     lockouts.recordSuccess(ip);
   } else {

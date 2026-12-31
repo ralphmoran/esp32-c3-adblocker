@@ -6,7 +6,7 @@ const REFRESH_MS = 3000;
 const HISTORY_REFRESH_MS = 60000;    // the board adds a point every 5 minutes
 const ACTIVITY_REFRESH_MS = 3000; // 15000;
 const LIVE_POINTS = 200;             // 10 minutes of 3-second readings
-const ROWS_PER_PAGE = 10;
+const rowsPerPage = () => matchMedia('(max-width: 620px)').matches ? 5 : 10;
 // The board refuses changes without this header, which other websites cannot send.
 const HEADERS = { 'X-Requested-With': 'c3-adblock' };
 // Time zones offered: [label, the board's spelling, the browser's name].
@@ -101,11 +101,12 @@ function showRows(id, allRows, emptyText) {
   if (table.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return;
 
   const rows = searchText ? allRows.filter(row => textOf(row).includes(searchText)) : allRows;
-  const last = Math.max(0, Math.ceil(rows.length / ROWS_PER_PAGE) - 1);
+  const size = rowsPerPage();
+  const last = Math.max(0, Math.ceil(rows.length / size) - 1);
   const page = pages[id] = Math.min(pages[id] || 0, last);
   // Unchanged rows are left alone, so a click is never lost to a redraw.
   const body = table.tBodies[0];
-  const content = rows.slice(page * ROWS_PER_PAGE, (page + 1) * ROWS_PER_PAGE).join('') || `<tr><td class=mut>${searchText ? 'nothing matches' : emptyText}</td></tr>`;
+  const content = rows.slice(page * size, (page + 1) * size).join('') || `<tr><td class=mut>${searchText ? 'nothing matches' : emptyText}</td></tr>`;
   if (body.shown !== content) {
     body.innerHTML = body.shown = content;
     const names = table.tHead ? [...table.tHead.rows[0].cells].map(cell => cell.textContent) : [];
@@ -137,10 +138,12 @@ const deviceName = device => device.name || device.ip;
 const identified = device => !!device.mac && device.mac !== '00:00:00:00:00:00';
 
 // ============================== graphs ================================
+// Redrawing under a mouse pointer is rude. A touch screen keeps :hover after a tap, so it does not count.
+const pointedAt = box => box.matches(':hover') && matchMedia('(hover: hover)').matches;
 // A small line graph. points: [{time, value}], value null = nothing to show.
 function drawGraph(id, points, { min, max, unit }) {
   const box = $(id);
-  if (box.matches(':hover')) return;               // do not redraw under the pointer
+  if (pointedAt(box)) return;
   const known = points.filter(p => p.value !== null);
   if (known.length < 2) {
     box.innerHTML = '<div class=mut>Appears about 10 minutes after the board starts.</div>';
@@ -202,8 +205,8 @@ function keepReading(series, value) {
 // needle moves, so it glides. bands: [{to, kind, label}] ascending, starting at min.
 function dial(id, { value, min, max, bands, tick, text }) {
   const box = $(id);
-  const CX = 130, CY = 118;
-  const angle = v => 180 * Math.min(1, Math.max(0, (v - min) / (max - min)));     // 0 = far left
+  const CX = 130, CY = 118, R = 82;
+  const share = v => Math.min(1, Math.max(0, (v - min) / (max - min)));     // 0 = far left
   const point = (degreesRound, radius) => {
     const rad = degreesRound * Math.PI / 180;
     return [(CX - radius * Math.cos(rad)).toFixed(1), (CY - radius * Math.sin(rad)).toFixed(1)];
@@ -213,26 +216,36 @@ function dial(id, { value, min, max, bands, tick, text }) {
     box.dataset.key = key;
     let from = min;
     const segments = bands.map(b => {
-      const a = angle(from), z = angle(b.to), middle = (a + z) / 2;
+      const a = 180 * share(from), z = 180 * share(b.to), middle = (a + z) / 2;
       from = b.to;
-      const [x, y] = point(middle, 92);
+      const [x, y] = point(middle, 100);
       const anchor = middle < 75 ? 'end' : middle > 105 ? 'start' : 'middle';
-      const edge = b.to < max ? `<text class=tick x=${point(z, 55)[0]} y=${point(z, 55)[1]}>${tick(b.to)}</text>` : '';
-      return `<path class=${b.kind} d="M${point(a + .8, 80).join(' ')}A80 80 0 0 1 ${point(z - .8, 80).join(' ')}" />
+      const edge = b.to < max ? `<text class=tick x=${point(z, 49)[0]} y=${point(z, 49)[1]}>${tick(b.to)}</text>` : '';
+      return `<path class="band ${b.kind}" d="M${point(a + 1, R).join(' ')}A${R} ${R} 0 0 1 ${point(z - 1, R).join(' ')}" />
         <text x=${x} y=${y} text-anchor=${anchor}>${b.label}</text>${edge}`;
     }).join('');
-    box.innerHTML = `<svg class=gauge viewBox="0 0 260 148" role=img>${segments}
-      <line class=needle x1=${CX} y1=${CY} x2=${CX - 70} y2=${CY} /><circle class=pivot cx=${CX} cy=${CY} r=5 />
-      <text class=value x=${CX} y=144></text></svg>`;
+    const ticks = Array.from({ length: 21 }, (_, i) =>
+      `<path class=notch d="M${point(i * 9, i % 5 ? 68 : 64).join(' ')}L${point(i * 9, 71).join(' ')}" />`).join('');
+    box.innerHTML = `<svg class=gauge viewBox="0 0 260 172" role=img>${segments}${ticks}
+      <path class=needle d="M${CX - 70} ${CY}L${CX} ${CY - 5}A5 5 0 0 1 ${CX} ${CY + 5}Z" /><circle class=pivot cx=${CX} cy=${CY} r=8 />
+      <text class=value x=${CX} y=150></text><text class=word x=${CX} y=168></text></svg>`;
   }
-  box.querySelector('.needle').style.transform = `rotate(${angle(value)}deg)`;
-  box.querySelector('.value').textContent = text;
+  // The band the needle is in lights up, and names itself under the number.
+  const at = Math.max(0, bands.findIndex(b => value < b.to));
+  const band = value >= max ? bands.length - 1 : at;
+  box.querySelectorAll('.band').forEach((path, i) => path.classList.toggle('lit', i === band));
+  const [figure, word = ''] = text.split(' · ');
+  box.querySelector('.needle').style.transform = `rotate(${180 * share(value)}deg)`;
+  box.querySelector('.value').textContent = figure;
+  const label = box.querySelector('.word');
+  label.textContent = word;
+  label.setAttribute('class', 'word ' + bands[band].kind);
   box.querySelector('svg').setAttribute('aria-label', text);
 }
 function pie(id, part, whole) {
   const percent = Math.min(100, 100 * part / (whole || 1));
   $(id).innerHTML = `<div class=pie role=img aria-label="${part} of ${whole}"
-    style="background:conic-gradient(var(--series) ${percent}%, var(--line) 0)"></div>`;
+    style="background:conic-gradient(var(--series) ${percent}%, var(--soft) 0)"><span>${Math.round(percent)}%</span></div>`;
 }
 
 // The clock hour a column covers, e.g. "Tue 3 PM – 4 PM". `ago` is 0 for this hour.
@@ -313,7 +326,7 @@ function hourlyHistory() {
 // Paired columns per hour. Drawn at the box's own width, so text stays readable on a phone.
 function drawHistory() {
   const box = $('history-chart');
-  if (!history24 || box.matches(':hover')) return;
+  if (!history24 || pointedAt(box)) return;
   if (!history24.points.length) { box.innerHTML = '<div class=mut>Appears a few minutes after the board starts.</div>'; return; }
   const hours = hourlyHistory();
   const W = Math.max(280, box.clientWidth || 700), H = 240, LEFT = 38, TOP = 52, BOTTOM = 22;
@@ -348,6 +361,7 @@ function showTip(pair) {
   const half = tip.offsetWidth / 2, at = box.clientWidth * pair.dataset.at / 100;
   tip.style.left = Math.min(box.clientWidth - half, Math.max(half, at)) + 'px';
 }
+addEventListener('resize', drawHistory);          // turning a phone changes the width
 $('history-chart').addEventListener('pointermove', e => showTip(e.target.closest('.pair')));
 
 // A filled line with dashed guides, no scale: the shape of the last 24 hours.
@@ -584,7 +598,7 @@ async function drawActivity() {
   $('device-title').textContent = device.name ? `${device.name} (${ip})` : ip;
 
   const counts = countsFor(ip);
-  if (!$('device-chart').matches(':hover'))
+  if (!pointedAt($('device-chart')))
     $('device-chart').innerHTML = counts ? bigColumns(counts) : '<div class=mut>No lookups yet.</div>';
 
   const wanted = $('result-filter').value;

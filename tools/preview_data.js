@@ -17,7 +17,7 @@ const sample = {
   },
   '/queries.json': [{ d: 'video.example.com', ip: '192.168.1.20', b: 0, w: 4, n: 2, ago: 40 }, { d: 'adult.example', ip: '192.168.1.20', b: 1, w: 6, n: 1, ago: 5 },
     { d: 'ads.example.com', ip: '192.168.1.20', b: 0, w: 0, n: 1, ago: 90 },
-    ...[['tracker.example.net', 42], ['metrics.example.com', 27], ['telemetry.example.net', 18], ['ads.doubleclick.example', 11], ['pixel.example.org', 6], ['beacon.example.org', 2]]
+    ...[['tracker.example.net', 42], ['metrics.example.com', 27], ['telemetry.example.net', 18], ['ads.doubleclick.example', 11], ['pixel.example.org', 9], ['beacon.example.org', 8], ['stats.example.net', 7], ['track.example.org', 6], ['promo.example.com', 5], ['log.example.net', 4], ['click.example.org', 3]]
       .map(([d, n]) => ({ d, ip: '192.168.1.21', b: 1, w: 7, n, ago: 200 }))],
   '/activity.json': {
     step: 3600,

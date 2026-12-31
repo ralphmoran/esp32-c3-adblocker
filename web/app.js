@@ -429,7 +429,7 @@ function drawSchedule() {
     || '<div class=mut>No rules yet.</div>';
 }
 
-// The five most blocked domains in the board's lookup log, as a ring with its key.
+// The ten most blocked domains in the board's lookup log, as a ring with its key.
 let topLoaded = 0;
 async function loadTop() {
   if (!$('t-overview').classList.contains('on') || Date.now() - topLoaded < TOP_REFRESH_MS) return;
@@ -437,7 +437,7 @@ async function loadTop() {
   topLoaded = Date.now();
   const times = new Map();
   for (const q of lookups) if (q.b) times.set(q.d, (times.get(q.d) || 0) + q.n);
-  const top = [...times].sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const top = [...times].sort((a, b) => b[1] - a[1]).slice(0, 10);
   const sum = top.reduce((total, [, n]) => total + n, 0);
   let from = 0;
   const arcs = top.map(([, n], i) => {

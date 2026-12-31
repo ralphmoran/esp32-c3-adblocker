@@ -103,7 +103,7 @@ power it retries once at 8.5 dBm. To pin a power level, build with e.g.
 - Temperature, memory and reply time are needle dials; the current band glows.
 - With no history yet, graphs show zero and `0% last hour`.
 - `Recently blocked` sits above the history; lists show 10 rows per page.
-- *Top blocked* rings the five busiest blocked domains in the lookup log.
+- *Top blocked* rings the ten busiest blocked domains in the lookup log.
 - Lists keep a full page's height, even when empty.
 - Reply time is the middle of the last 15 replies.
 - Settings marks the DNS choice in use, under a warning banner.

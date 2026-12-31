@@ -125,12 +125,15 @@ button.round { display: grid; place-items: center; width: 38px; height: 38px; pa
 .ring text { fill: var(--text); font-size: 17px; font-weight: 700; text-anchor: middle; }
 .ring .small { fill: var(--mut); font-size: 9px; font-weight: 400; }
 #top-list { flex: 1 1 170px; min-width: 0; list-style: none; margin: 0; padding: 0; }
-#top-list li { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+#top-list li { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
 #top-list i { flex: none; width: 10px; height: 10px; border-radius: 3px; background: currentColor; }
 #top-list span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .s0 { color: #3987e5; } .s1 { color: #d95926; } .s2 { color: #199e70; } .s3 { color: #c98500; } .s4 { color: #d55181; }
+.s5 { color: #008300; } .s6 { color: #9085e9; } .s7 { color: #e66767; } .s8 { color: #0a93a8; } .s9 { color: #7f9400; }
 [data-theme=light] .s0 { color: #2a78d6; } [data-theme=light] .s1 { color: #eb6834; } [data-theme=light] .s2 { color: #1baf7a; }
 [data-theme=light] .s3 { color: #eda100; } [data-theme=light] .s4 { color: #e87ba4; }
+[data-theme=light] .s5 { color: #008300; } [data-theme=light] .s6 { color: #4a3aa7; } [data-theme=light] .s7 { color: #e34948; }
+[data-theme=light] .s8 { color: #0a93a8; } [data-theme=light] .s9 { color: #6f8500; }
 .ring g circle { stroke: currentColor; }
 .ring .track { stroke: var(--soft); }
 

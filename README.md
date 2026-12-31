@@ -94,7 +94,7 @@ power it retries once at 8.5 dBm. To pin a power level, build with e.g.
 
 | Page | Shows |
 |---|---|
-| Dashboard | Blocked and lookup trends, 24-hour history, share, schedule, health, board gauges |
+| Dashboard | Trends, health and board gauges, recent and top blocked, history, schedule |
 | Devices | Devices and their group, 24-hour activity columns, each device's lookups |
 | Domains | Your allow and block lists |
 | Rules | Schedules with quick starts, groups, group filters |

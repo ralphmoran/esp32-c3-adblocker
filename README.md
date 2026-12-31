@@ -97,6 +97,23 @@ flowchart LR
 
 ## The dashboard
 
+Screenshots use sample data.
+
+![Dashboard, dark theme](screenshots/dashboard-dark.png)
+
+| Rules | Settings |
+|---|---|
+| ![Rules and groups](screenshots/rules.png) | ![Settings](screenshots/settings.png) |
+
+![Phone layout: dashboard, devices and rules](screenshots/phones.png)
+
+<details>
+<summary>Light theme</summary>
+
+![Dashboard, light theme](screenshots/dashboard-light.png)
+
+</details>
+
 | Tab | Shows |
 |---|---|
 | Dashboard | Blocked and lookup trends, 24-hour history, share, schedule, health, board gauges |

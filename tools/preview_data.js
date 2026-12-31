@@ -13,7 +13,7 @@ const sample = {
     groups: [{ id: 1, name: 'Kids', filter: 1 }],
     rules: [{ id: 1, a: 0, g: 1, mac: '', d: '', days: 62, start: 480, end: 1080, from: 0, until: 0, on: true }],
     custom: ['ads.example.com'], allow: ['school.example'],
-    recent: [{ d: 'tracker.example.net', ip: '192.168.1.20', b: 1, n: 3, ago: 12 }],
+    recent: [{ d: 'tracker.example.net', ip: '192.168.1.20', b: 1, w: 7, n: 3, ago: 12 }, { d: 'ads.example.com', ip: '192.168.1.21', b: 1, w: 8, n: 1, ago: 50 }],
   },
   '/queries.json': [{ d: 'video.example.com', ip: '192.168.1.20', b: 0, w: 4, n: 2, ago: 40 }, { d: 'adult.example', ip: '192.168.1.20', b: 1, w: 6, n: 1, ago: 5 },
     { d: 'ads.example.com', ip: '192.168.1.20', b: 0, w: 0, n: 1, ago: 90 }],

@@ -99,16 +99,19 @@ flowchart LR
 
 | Tab | Shows |
 |---|---|
-| Overview | Running rules, share blocked, temperature, memory, WiFi signal, device load, health |
+| Dashboard | Blocked and lookup trends, 24-hour history, share, schedule, health, board gauges |
 | Devices | Devices and their group, 24-hour activity columns, each device's lookups |
 | Domains | Your allow and block lists |
-| Rules | Schedules with quick starts, groups, group filters, time zone |
-| Settings | Advanced: lists, upstream DNS, firmware, WiFi |
+| Rules | Schedules with quick starts, groups, group filters |
+| Settings | Time zone; advanced: lists, upstream DNS, firmware, WiFi |
 
 - Temperature, memory and reply time are needle dials with named colour bands.
 - Temperature switches between °C and °F.
 - *Health* shows resolver reply time, unanswered lookups and the last restart reason.
-- The blocked-share graph covers 24 hours; WiFi signal is live.
+- The sun or moon button switches dark and light; the browser remembers it.
+- The search box filters the tables on the current page.
+- On phones the menu slides in and table rows become cards.
+- History covers 24 hours; WiFi signal is live.
 - The signal graph runs -90 to -30 dBm, and stretches for stronger readings.
 - A device not yet identified shows `waiting for address`; turn it on.
 - A rule not yet running shows when it next starts.
@@ -371,7 +374,7 @@ dig @<c3-ip> github.com        # -> real IP  (forwarded)
 - Per group: safe search (Google, YouTube strict, Bing, DuckDuckGo).
 - Per group: family filter through Cloudflare 1.1.1.3, which sees those lookups.
 - Both stay on while paused; an Allow rule skips the family filter.
-- Weekly hours need a time zone, set on the Rules tab.
+- Weekly hours need a time zone, set under Settings.
 - Time comes from your router, else public servers, else your browser.
 - After a power cut, dated bans stay on; weekly hours wait for the time.
 - Up to 8 groups, 32 grouped devices, 100 rules; subdomains included.

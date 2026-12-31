@@ -91,18 +91,26 @@ function onClick(id, handler) {
 
 // ============================== tables ================================
 const pages = {};
+// What the search box holds; every table shows only the rows that mention it.
+let searchText = '';
+const textOf = row => row.replace(/<select.*?<\/select>/g, '').replace(/<[^>]*>/g, ' ').toLowerCase();
 // Draws one page of rows; Prev/Next appear only when there is more than one page.
-function showRows(id, rows, emptyText) {
+function showRows(id, allRows, emptyText) {
   const table = $(id);
   // Redrawing would close an open drop-down inside the table.
   if (table.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return;
 
+  const rows = searchText ? allRows.filter(row => textOf(row).includes(searchText)) : allRows;
   const last = Math.max(0, Math.ceil(rows.length / ROWS_PER_PAGE) - 1);
   const page = pages[id] = Math.min(pages[id] || 0, last);
   // Unchanged rows are left alone, so a click is never lost to a redraw.
   const body = table.tBodies[0];
-  const content = rows.slice(page * ROWS_PER_PAGE, (page + 1) * ROWS_PER_PAGE).join('') || `<tr><td class=mut>${emptyText}</td></tr>`;
-  if (body.shown !== content) body.innerHTML = body.shown = content;
+  const content = rows.slice(page * ROWS_PER_PAGE, (page + 1) * ROWS_PER_PAGE).join('') || `<tr><td class=mut>${searchText ? 'nothing matches' : emptyText}</td></tr>`;
+  if (body.shown !== content) {
+    body.innerHTML = body.shown = content;
+    const names = table.tHead ? [...table.tHead.rows[0].cells].map(cell => cell.textContent) : [];
+    for (const row of body.rows) [...row.cells].forEach((cell, i) => cell.dataset.label = names[i] || '');
+  }
 
   let bar = $(id + '-pager');
   if (!bar) {
@@ -282,18 +290,109 @@ async function loadActivity() {
 }
 
 let historyLoaded = 0;
-// /history.json: {step, age, points: [[blocked, allowed], ...]}
+let history24 = null;                // the last /history.json answer: {step, age, points: [[blocked, allowed]]}
 async function loadGraphs() {
   if (Date.now() - historyLoaded < HISTORY_REFRESH_MS) return;
-  const history = await (await fetch('/history.json')).json();
+  history24 = await (await fetch('/history.json')).json();
   historyLoaded = Date.now();
-  const newest = Date.now() - history.age * 1000;
-  const timeOf = i => newest - (history.points.length - 1 - i) * history.step * 1000;
+  drawHistory();
+  drawTrends();
+}
+// The board's 5-minute samples added up by clock hour, oldest first, 24 columns.
+function hourlyHistory() {
+  const newest = historyLoaded - history24.age * 1000;
+  const thisHour = new Date(newest).setMinutes(0, 0, 0);
+  const hours = Array.from({ length: 24 }, (_, i) => ({ time: thisHour - (23 - i) * 3600000, blocked: 0, allowed: 0 }));
+  history24.points.forEach(([blocked, allowed], i) => {
+    const time = newest - (history24.points.length - 1 - i) * history24.step * 1000;
+    const hour = hours[23 - Math.ceil((thisHour - time) / 3600000)];
+    if (hour) { hour.blocked += blocked; hour.allowed += allowed; }
+  });
+  return hours;
+}
+// Paired columns per hour. Drawn at the box's own width, so text stays readable on a phone.
+function drawHistory() {
+  const box = $('history-chart');
+  if (!history24 || box.matches(':hover')) return;
+  if (!history24.points.length) { box.innerHTML = '<div class=mut>Appears a few minutes after the board starts.</div>'; return; }
+  const hours = hourlyHistory();
+  const W = Math.max(280, box.clientWidth || 700), H = 240, LEFT = 38, TOP = 52, BOTTOM = 22;
+  const most = Math.max(4, ...hours.map(h => Math.max(h.blocked, h.allowed)));
+  const slot = (W - LEFT) / hours.length, wide = Math.max(2, slot * .32);
+  const y = value => TOP + (H - TOP - BOTTOM) * (1 - value / most);
+  const bar = (x, value, kind) => {
+    const top = y(value), floor = H - BOTTOM, r = Math.min(wide / 2, floor - top);
+    return value ? `<path class=${kind} d="M${x} ${floor}V${top + r}Q${x} ${top} ${x + wide / 2} ${top}Q${x + wide} ${top} ${x + wide} ${top + r}V${floor}Z" />` : '';
+  };
+  const grid = [0, .25, .5, .75, 1].map(part => {
+    const value = Math.round(most * part);
+    return `<line class=grid x1=${LEFT} x2=${W} y1=${y(value)} y2=${y(value)} /><text x=${LEFT - 6} y=${y(value) + 4} text-anchor=end>${value}</text>`;
+  }).join('');
+  const every = slot < 24 ? 6 : 3;
+  const columns = hours.map((h, i) => {
+    const x = LEFT + i * slot, hour = new Date(h.time).toLocaleTimeString([], { hour: 'numeric' });
+    const label = (23 - i) % every ? '' : `<text x=${i === 23 ? W : x + slot / 2} y=${H - 6} text-anchor=${i === 23 ? 'end' : 'middle'}>${hour}</text>`;
+    return `<g class="pair${i === 23 ? ' picked' : ''}" data-at=${(x + slot / 2) / W * 100} data-tip="${hour}: ${number(h.allowed)} allowed, ${number(h.blocked)} blocked">
+      <rect x=${x} y=${TOP} width=${slot} height=${H - TOP - BOTTOM} fill=transparent />
+      ${bar(x + slot / 2 - wide - 1, h.allowed, 'allowed')}${bar(x + slot / 2 + 1, h.blocked, 'blocked')}</g>${label}`;
+  }).join('');
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height=${H} role=img aria-label="Allowed and blocked lookups per hour">${grid}${columns}</svg><div class=tip></div>`;
+  showTip(box.querySelector('.picked'));
+}
+// The floating note over one hour of the history chart.
+function showTip(pair) {
+  if (!pair) return;
+  const box = $('history-chart'), tip = box.querySelector('.tip');
+  box.querySelectorAll('.pair').forEach(p => p.classList.toggle('picked', p === pair));
+  tip.textContent = pair.dataset.tip;
+  const half = tip.offsetWidth / 2, at = box.clientWidth * pair.dataset.at / 100;
+  tip.style.left = Math.min(box.clientWidth - half, Math.max(half, at)) + 'px';
+}
+$('history-chart').addEventListener('pointermove', e => showTip(e.target.closest('.pair')));
 
-  drawGraph('share-chart', history.points.map((p, i) => ({
-    time: timeOf(i),
-    value: p[0] + p[1] ? 100 * p[0] / (p[0] + p[1]) : null,
-  })), { min: 0, max: 100, unit: '% blocked' });
+// A filled line with dashed guides, no scale: the shape of the last 24 hours.
+function sparkline(id, values) {
+  const step = 200 / Math.max(1, values.length - 1), most = Math.max(1, ...values);
+  const line = values.map((v, i) => `${i ? 'L' : 'M'}${(i * step).toFixed(1)} ${(60 - 56 * v / most).toFixed(1)}`).join('');
+  const marks = [25, 60, 95, 130, 165].map(x => `<line class=mark x1=${x} x2=${x} y1=0 y2=62 />`).join('');
+  $(id).innerHTML = !values.length ? '' : `<svg viewBox="0 0 200 62" preserveAspectRatio=none aria-hidden=true>
+    ${marks}<path class=area d="${line}L200 62L0 62Z" /><path class=line d="${line}" /></svg>`;
+}
+// The last hour against the one before it.
+function trend(id, values) {
+  const sum = list => list.reduce((a, b) => a + b, 0);
+  const now = sum(values.slice(-12)), before = sum(values.slice(-24, -12));
+  const change = before ? Math.round(100 * (now - before) / before) : null;
+  $(id).textContent = change === null ? '' : `${change < 0 ? '▼' : '▲'} ${Math.abs(change)}% last hour`;
+}
+function drawTrends() {
+  const blocked = history24.points.map(p => p[0]), all = history24.points.map(p => p[0] + p[1]);
+  const coarse = values => values.reduce((out, v, i) => { if (i % 6) out[out.length - 1] += v; else out.push(v); return out; }, []);
+  sparkline('spark-blocked', coarse(blocked));
+  sparkline('spark-lookups', coarse(all));
+  trend('trend-blocked', blocked);
+  trend('trend-lookups', all);
+}
+// Half a ring: the blocked share against everything else.
+function donut(share, known) {
+  const arc = (from, to, kind) => {
+    const point = part => `${(130 - 100 * Math.cos(part * Math.PI)).toFixed(1)} ${(125 - 100 * Math.sin(part * Math.PI)).toFixed(1)}`;
+    return to - from > .004 ? `<path class=${kind} d="M${point(from)}A100 100 0 0 1 ${point(to)}" />` : '';
+  };
+  $('share-donut').innerHTML = `<svg class=donut viewBox="0 0 260 134" role=img aria-label="${Math.round(share * 100)} percent blocked">
+    ${known ? arc(0, share, 'part-blocked') + arc(share + .008, 1, 'part-allowed') : arc(0, 1, 'part-none')}
+    <text class=big x=130 y=112>${(share * 100).toFixed(1)}%</text><text class=small x=130 y=130>blocked since restart</text></svg>`;
+}
+// Today's place in the week, then the rules with what each is doing.
+function drawSchedule() {
+  const today = DAYS.indexOf((stats.clock || '').split(' ')[0]);
+  $('week').innerHTML = DAYS.map((day, i) => `<span class="${i === today ? 'today' : ''}">${day}</span>`).join('');
+  const rules = [...stats.rules].sort((a, b) => b.on - a.on);
+  $('schedule').innerHTML = rules.slice(0, 4).map(r => `<div class=event>
+      <b>${esc(ruleName(r))} <span class="badge ${r.on ? 'live' : ''}">${ruleState(r)}</span></b>
+      <div class=mut>${esc(targetName(r))} · ${esc(whenText(r))}</div></div>`).join('')
+    + (rules.length > 4 ? `<div class=mut>${rules.length - 4} more under Rules.</div>` : '')
+    || '<div class=mut>No rules yet.</div>';
 }
 
 // ============================== overview ==============================
@@ -368,6 +467,12 @@ function rulesNow() {
   const shown = running.slice(0, 2).map(r => `${ruleName(r)} for ${targetName(r)}${until(r)}`);
   return 'Now: ' + shown.join(' · ') + (running.length > 2 ? ` · ${running.length - 2} more` : '');
 }
+// Why it was refused, as a small coloured label.
+function whyBadge(why) {
+  const text = (WHY[why] || 'Blocked').replace('Blocked · ', '');
+  const kind = text === 'blocklist' ? 'list' : text === 'your list' ? 'own' : 'live';
+  return `<span class="badge ${kind}">${text}</span>`;
+}
 function drawOverview() {
   const on = stats.blocking !== false;
   $('blockstate').dataset.on = on ? '1' : '0';
@@ -377,13 +482,18 @@ function drawOverview() {
   $('pause-button').textContent = on ? 'Pause' : 'Resume';
   $('pause-length').hidden = !on;
 
-  const total = stats.blocked + stats.allowed || 1;
-  const share = 100 * stats.blocked / total;
-  $('share').textContent = share.toFixed(1) + ' %';
-  $('meter-blocked').style.width = share + '%';
-  $('meter-allowed').style.width = (stats.blocked + stats.allowed ? 100 - share : 0) + '%';
+  const total = stats.blocked + stats.allowed;
+  const share = total ? stats.blocked / total : 0;
+  donut(share, total > 0);
+  $('share').textContent = (share * 100).toFixed(1) + ' %';
   $('total-blocked').textContent = number(stats.blocked);
+  $('total-lookups').textContent = number(total);
   $('total-allowed').textContent = number(stats.allowed);
+  $('domain-count').textContent = number(stats.domains);
+  $('started').textContent = dateText(Date.now() / 1000 - stats.up);
+  $('uptime').textContent = stats.uptime;
+  drawSchedule();
+  drawHistory();
   drawTemperature();
   drawMemory();
   drawSignal();
@@ -391,17 +501,9 @@ function drawOverview() {
   drawHealth();
   $('rules-now').textContent = rulesNow();
 
-  const cards = [
-    ['Blocklist domains', number(stats.domains)],
-    ['Uptime', stats.uptime],
-    ['Started', dateText(Date.now() / 1000 - stats.up)],
-  ];
-  $('system-cards').innerHTML = cards.map(([label, value]) =>
-    `<div class=card><div class=v>${value}</div><div class=l>${label}</div></div>`).join('');
-
   const names = Object.fromEntries(stats.clients.map(c => [c.ip, deviceName(c)]));
   showRows('recent-table', stats.recent.sort((a, b) => a.ago - b.ago).map(r =>
-    `<tr><td>${esc(r.d)}</td><td>${esc(names[r.ip] || r.ip)}</td><td>${r.n}</td><td>${ago(r.ago)}</td>
+    `<tr><td>${esc(r.d)}</td><td>${esc(names[r.ip] || r.ip)}</td><td>${whyBadge(r.w)}</td><td>${r.n}</td><td>${ago(r.ago)}</td>
      <td class=end>${actionButton('/allow?d=' + query(r.d), 'Allow')}</td></tr>`), 'nothing blocked yet');
 }
 
@@ -489,7 +591,7 @@ async function drawActivity() {
   showRows('activity-table', lookups
     .filter(e => e.ip === ip && (wanted === '' || String(e.b ? 1 : 0) === wanted))
     .sort((a, b) => a.ago - b.ago)
-    .map(e => `<tr><td>${esc(e.d)}</td><td class=${e.b ? 'b' : 'a'}>${resultText(e, device)}</td>
+    .map(e => `<tr><td>${esc(e.d)}</td><td class=${e.b ? 'b' : 'a'}><div>${resultText(e, device)}</div></td>
       <td>${e.n}</td><td>${ago(e.ago)}</td><td class=end>${lookupActions(e, device)}</td></tr>`), 'no recent lookups');
 }
 $('device-chart').addEventListener('pointermove', e => {
@@ -610,12 +712,6 @@ function drawRules() {
     if (chosen) target.value = chosen;
     describeRule();
   }
-
-  // A board that does not know the time takes it from this browser.
-  if (stats.clockSet === false) fetch('/time?t=' + Math.floor(Date.now() / 1000), { headers: HEADERS });
-  $('board-time').textContent = stats.clock || (stats.clockSet ? 'choose a time zone below' : 'not known yet');
-  const zone = $('time-zone');
-  if (document.activeElement !== zone && !zone.dataset.picked) zone.value = stats.tz || browserZone();
 }
 
 function browserZone() {
@@ -722,6 +818,12 @@ function drawSettings() {
   fill('dns-ip', stats.dns || '');
   $('dns-source').textContent = stats.dnsSource || '';
   $('update-status').textContent = stats.upstat || '—';
+
+  // A board that does not know the time takes it from this browser.
+  if (stats.clockSet === false) fetch('/time?t=' + Math.floor(Date.now() / 1000), { headers: HEADERS });
+  $('board-time').textContent = stats.clock || (stats.clockSet ? 'choose a time zone below' : 'not known yet');
+  const zone = $('time-zone');
+  if (document.activeElement !== zone && !zone.dataset.picked) zone.value = stats.tz || browserZone();
 }
 
 $('save-update').onclick = async e => {
@@ -797,6 +899,40 @@ async function waitForRestart(message) {
   message.textContent = '✗ board not back; check power, then reload';
 }
 
+// ========================= look and navigation ========================
+// Dark or light: the browser's preference until the button chooses, then remembered.
+let theme = localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+function applyTheme() {
+  document.documentElement.dataset.theme = theme;
+  $('theme-icon').setAttribute('href', theme === 'dark' ? '#i-sun' : '#i-moon');
+}
+$('theme-button').onclick = () => {
+  theme = theme === 'dark' ? 'light' : 'dark';
+  localStorage.setItem('theme', theme);
+  applyTheme();
+};
+applyTheme();
+
+// On a phone the sidebar slides in over the page.
+function setMenu(open) {
+  document.body.classList.toggle('menu-open', open);
+  $('menu-button').setAttribute('aria-expanded', open);
+}
+$('menu-button').onclick = () => setMenu(!document.body.classList.contains('menu-open'));
+$('scrim').onclick = () => setMenu(false);
+$('sidebar').addEventListener('click', e => { if (e.target.closest('a')) setMenu(false); });
+addEventListener('keydown', e => { if (e.key === 'Escape') setMenu(false); });
+
+let searchTimer;
+$('search').addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    searchText = $('search').value.trim().toLowerCase();
+    for (const id in pages) pages[id] = 0;
+    refresh();
+  }, 250);
+});
+
 // ======================= navigation and refresh =======================
 // One tab per URL hash, so a reload stays where you were.
 function showTab() {
@@ -808,6 +944,7 @@ function showTab() {
   $('device-list').hidden = !!openDevice();
   $('device-detail').hidden = !openDevice();
   pages['activity-table'] = 0;
+  $('search').value = searchText = '';
   const lookups = $('activity-table').tBodies[0];
   lookups.innerHTML = '';
   delete lookups.shown;

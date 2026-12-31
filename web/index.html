@@ -8,20 +8,50 @@
 </head>
 <body>
 
-<header>
-  <div class=wrap>
-    <h1>🛡️ C3 AdBlock <small id=host></small></h1>
-    <nav>
-      <a href=#overview>Overview</a>
-      <a href=#devices>Devices</a>
-      <a href=#domains>Domains</a>
-      <a href=#rules>Rules</a>
-      <a href=#settings>Settings</a>
-    </nav>
+<svg width=0 height=0 aria-hidden=true style="position:absolute">
+  <symbol id=i-shield viewBox="0 0 24 24"><path d="M12 3l8 3v5c0 5-3.500 8.500-8 10-4.500-1.500-8-5-8-10V6z" /></symbol>
+  <symbol id=i-grid viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" /></symbol>
+  <symbol id=i-devices viewBox="0 0 24 24"><path d="M3 5h13v10H3zM1 19h15M18 9h4v11h-4z" /></symbol>
+  <symbol id=i-globe viewBox="0 0 24 24"><path d="M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18" /></symbol>
+  <symbol id=i-clock viewBox="0 0 24 24"><path d="M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2" /></symbol>
+  <symbol id=i-gear viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4" /></symbol>
+  <symbol id=i-search viewBox="0 0 24 24"><path d="M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4-4" /></symbol>
+  <symbol id=i-sun viewBox="0 0 24 24"><path d="M12 8a4 4 0 100 8 4 4 0 000-8zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2" /></symbol>
+  <symbol id=i-moon viewBox="0 0 24 24"><path d="M20 14A8 8 0 0110 4a8 8 0 1010 10z" /></symbol>
+  <symbol id=i-menu viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" /></symbol>
+</svg>
+
+<aside id=sidebar>
+  <div class=brand><svg class=icon><use href="#i-shield" /></svg> C3 Ad<em>Block</em></div>
+  <nav>
+    <div class=label>Menu</div>
+    <a href=#overview><svg class=icon><use href="#i-grid" /></svg> Dashboard</a>
+    <a href=#devices><svg class=icon><use href="#i-devices" /></svg> Devices</a>
+    <a href=#domains><svg class=icon><use href="#i-globe" /></svg> Domains</a>
+    <a href=#rules><svg class=icon><use href="#i-clock" /></svg> Rules</a>
+    <div class=label>Support</div>
+    <a href=#settings><svg class=icon><use href="#i-gear" /></svg> Settings</a>
+  </nav>
+  <div class=cta>
+    <b>Your blocker</b>
+    <dl>
+      <dt>Address</dt><dd id=host>&mdash;</dd>
+      <dt>Started</dt><dd id=started>&mdash;</dd>
+      <dt>Uptime</dt><dd id=uptime>&mdash;</dd>
+    </dl>
+    <a class="btn go" href=#rules>Add a rule</a>
   </div>
+</aside>
+<div id=scrim></div>
+
+<header>
+  <button class=round id=menu-button aria-label=Menu aria-expanded=false><svg class=icon><use href="#i-menu" /></svg></button>
+  <label class=search><svg class=icon><use href="#i-search" /></svg>
+    <input type=search id=search placeholder="Search this page" aria-label="Search the tables on this page"></label>
+  <button class=round id=theme-button aria-label="Switch between dark and light"><svg class=icon><use id=theme-icon href="#i-sun" /></svg></button>
 </header>
 
-<main class=wrap>
+<main>
 <div class=panel id=offline>Cannot reach the board. Retrying&hellip;</div>
 
 
@@ -40,19 +70,88 @@
     <span class=mut id=rules-now></span>
   </div>
 
-  <div class=charts>
-    <div class=panel>
-      <h2>Share blocked</h2>
-      <div class=hero id=share>0 %</div>
-      <div class=meter><i id=meter-blocked class=bad-fill></i><i id=meter-allowed class=ok-fill></i></div>
-      <ul class=legend>
-        <li><i class=bad-fill></i> Blocked <b id=total-blocked>0</b> <span class=mut>ads, trackers and rules</span></li>
-        <li><i class=ok-fill></i> Allowed <b id=total-allowed>0</b> <span class=mut>lookups passed on</span></li>
-      </ul>
-      <div class=mut>Totals since restart. Graph: share blocked, last 24 hours.</div>
-      <div class=chart id=share-chart></div>
+  <div class=dash>
+    <div class=dash-main>
+      <div class=stats>
+        <div class="panel stat">
+          <div class=spark id=spark-blocked></div>
+          <div>
+            <h3>Blocked</h3>
+            <div class=figure><b id=total-blocked>0</b> <span class=trend id=trend-blocked></span></div>
+            <div class=mut>Since restart</div>
+          </div>
+        </div>
+        <div class="panel stat">
+          <div class=spark id=spark-lookups></div>
+          <div>
+            <h3>Lookups</h3>
+            <div class=figure><b id=total-lookups>0</b> <span class=trend id=trend-lookups></span></div>
+            <div class=mut>Since restart</div>
+          </div>
+        </div>
+      </div>
+
+      <div class=panel>
+        <div class=head>
+          <h2>Blocking history</h2>
+          <ul class=keys><li><i class=key-allowed></i> Allowed</li><li><i class=key-blocked></i> Blocked</li></ul>
+          <span class=mut>Last 24 hours</span>
+        </div>
+        <div id=history-chart></div>
+      </div>
+
+      <div class=panel>
+        <div class=head><h2>Recently blocked</h2></div>
+        <div class=mut>A site or app broken? Find its domain here and allow it. Cleared on reboot.</div>
+        <div class=tw><table id=recent-table>
+          <thead><tr><th>Domain</th><th>Device</th><th>Why</th><th>Times</th><th>Ago</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table></div>
+      </div>
+
+      <div class=panel>
+        <h2>Devices</h2>
+        <div class=pies>
+          <figure><div id=device-pie></div><figcaption>Devices listed<br><b id=device-count></b></figcaption></figure>
+          <figure><div id=peak-pie></div><figcaption>Busiest moment<br><b id=peak-waiting></b></figcaption></figure>
+        </div>
+        <div class=mut>Past the device limit, the quietest is unlisted but still served.
+          A full "busiest moment" means lookups may be dropped and retried.</div>
+      </div>
     </div>
 
+    <div class=dash-side>
+      <div class=panel>
+        <div class=head><h2>Share blocked</h2></div>
+        <div id=share-donut></div>
+        <ul class=rows>
+          <li><i class=key-blocked></i> Blocked <b id=share>0 %</b></li>
+          <li><i class=key-allowed></i> Allowed <b id=total-allowed>0</b></li>
+          <li><i></i> Blocklist domains <b id=domain-count>0</b></li>
+        </ul>
+      </div>
+
+      <div class=panel>
+        <div class=head><h2>Schedule</h2><a href=#rules>Manage</a></div>
+        <div class=week id=week></div>
+        <div id=schedule></div>
+      </div>
+
+      <div class=panel>
+        <div class=head><h2>Health</h2></div>
+        <div id=reply-gauge></div>
+        <div class=mut>Time the upstream resolver takes to answer, recent average.</div>
+        <ul class=rows>
+          <li>Internet lookups <b id=health-state></b></li>
+          <li>Unanswered <b id=health-lost></b></li>
+          <li>Last restart <b id=health-restart></b></li>
+        </ul>
+        <div class=mut>Not answering? Check your router and internet first.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class=charts>
     <div class=panel>
       <h2>Board temperature</h2>
       <div id=temperature-gauge></div>
@@ -74,51 +173,22 @@
       <div class=mut id=signal-ap></div>
       <div class=chart id=signal-chart></div>
     </div>
-
-    <div class=panel>
-      <h2>Devices</h2>
-      <div class=pies>
-        <figure><div id=device-pie></div><figcaption>Devices listed<br><b id=device-count></b></figcaption></figure>
-        <figure><div id=peak-pie></div><figcaption>Busiest moment<br><b id=peak-waiting></b></figcaption></figure>
-      </div>
-      <div class=mut>Past the device limit, the quietest is unlisted but still served.
-        A full "busiest moment" means lookups may be dropped and retried.</div>
-    </div>
-
-    <div class=panel>
-      <h2>Health</h2>
-      <div id=reply-gauge></div>
-      <div class=mut>Time the upstream resolver takes to answer, recent average.</div>
-      <ul class=legend>
-        <li>Internet lookups: <b id=health-state></b></li>
-        <li>Unanswered since start: <b id=health-lost></b></li>
-        <li>Last restart: <b id=health-restart></b></li>
-      </ul>
-      <div class=mut>Not answering? Check your router and internet first.</div>
-    </div>
   </div>
-
-  <div class=cards id=system-cards></div>
-
-  <h2>Recently blocked</h2>
-  <div class=mut>A site or app broken? Find its domain here and allow it. Cleared on reboot.</div>
-  <div class=tw><table id=recent-table>
-    <thead><tr><th>Domain</th><th>Device</th><th>Times</th><th>Ago</th><th></th></tr></thead>
-    <tbody></tbody>
-  </table></div>
 </section>
 
 
 <!-- ============================ DEVICES ============================= -->
 <section id=t-devices>
   <div id=device-list>
-    <h2>Devices</h2>
-    <div class=mut>Open a device to see what it looked up. Create groups on the Rules tab.
-      Columns are lookups per hour, on one shared scale: <span id=activity-scale></span></div>
-    <div class=tw><table id=device-table>
-      <thead><tr><th>Device</th><th>Group</th><th>MAC</th><th>Blocked</th><th>Allowed</th><th>Last 24 hours</th><th></th></tr></thead>
-      <tbody></tbody>
-    </table></div>
+    <div class=panel>
+      <div class=head><h2>Devices</h2></div>
+      <div class=mut>Open a device to see what it looked up. Create groups on the Rules page.
+        Columns are lookups per hour, on one shared scale: <span id=activity-scale></span></div>
+      <div class=tw><table id=device-table>
+        <thead><tr><th>Device</th><th>Group</th><th>MAC</th><th>Blocked</th><th>Allowed</th><th>Last 24 hours</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </div>
   </div>
 
   <div id=device-detail hidden>
@@ -128,39 +198,45 @@
       <div class=mut>Lookups per hour, last 24 hours. Point at a column.</div>
       <div id=device-chart></div>
     </div>
-    <div class=mut>Recent domain names only, cleared on reboot. Allow and Block apply to every device; "here" means only this one.</div>
-    <div class=row>
-      <select id=result-filter aria-label=Result>
-        <option value="">Blocked and allowed</option>
-        <option value=1>Blocked</option>
-        <option value=0>Allowed</option>
-      </select>
+    <div class=panel>
+      <div class=mut>Recent domain names only, cleared on reboot. Allow and Block apply to every device; "here" means only this one.</div>
+      <div class=row>
+        <select id=result-filter aria-label=Result>
+          <option value="">Blocked and allowed</option>
+          <option value=1>Blocked</option>
+          <option value=0>Allowed</option>
+        </select>
+      </div>
+      <div class=tw><table id=activity-table>
+        <thead><tr><th>Domain</th><th>Result</th><th>Times</th><th>Ago</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table></div>
     </div>
-    <div class=tw><table id=activity-table>
-      <thead><tr><th>Domain</th><th>Result</th><th>Times</th><th>Ago</th><th></th></tr></thead>
-      <tbody></tbody>
-    </table></div>
   </div>
 </section>
 
 
 <!-- ============================ DOMAINS ============================= -->
 <section id=t-domains>
-  <h2>Allowed</h2>
-  <div class=mut>Never blocked, subdomains included.</div>
-  <div class=row>
-    <input id=allow-domain placeholder="example.com" aria-label="Domain to allow">
-    <button class=go id=add-allow>Allow domain</button>
+  <div class=panel>
+    <h2>Allowed</h2>
+    <div class=mut>Never blocked, subdomains included.</div>
+    <div class=row>
+      <input id=allow-domain placeholder="example.com" aria-label="Domain to allow">
+      <button class=go id=add-allow>Allow domain</button>
+    </div>
+    <div class=tw><table id=allow-table><tbody></tbody></table></div>
   </div>
-  <div class=tw><table id=allow-table><tbody></tbody></table></div>
 
-  <h2>Blocked by you</h2>
-  <div class=mut>Added on top of the blocklist.</div>
-  <div class=row>
-    <input id=block-domain placeholder="ads.example.com" aria-label="Domain to block">
-    <button class=go id=add-block>Block domain</button>
+  <div class=panel>
+    <h2>Blocked by you</h2>
+    <div class=mut>Added on top of the blocklist.</div>
+    <div class=row>
+      <input id=block-domain placeholder="ads.example.com" aria-label="Domain to block">
+      <button class=go id=add-block>Block domain</button>
+    </div>
+    <div class=tw><table id=block-table><tbody></tbody></table></div>
   </div>
-  <div class=tw><table id=block-table><tbody></tbody></table></div>
 </section>
 
 
@@ -209,6 +285,7 @@
         <label>From <input type=time id=rule-start value="08:00"></label>
         <label>To <input type=time id=rule-end value="18:00"></label>
       </div>
+      <div class=mut>Times follow the time zone chosen under <a href=#settings>Settings</a>.</div>
     </div>
     <div class=fields id=rule-dates hidden>
       <label>Starts <input type=datetime-local id=rule-from></label>
@@ -219,44 +296,50 @@
     <button class=go id=add-rule>Add rule</button>
   </div>
 
-  <h2>Your rules</h2>
-  <div class=tw><table id=rule-table>
-    <thead><tr><th>Rule</th><th>Who</th><th>When</th><th>Now</th><th></th></tr></thead>
-    <tbody></tbody>
-  </table></div>
-
-  <h2>Groups</h2>
-  <div class=mut>Add groups here, then pick each device's group on the Devices tab.</div>
-  <div class=row>
-    <input id=group-name maxlength=24 placeholder="Kids" aria-label="New group name">
-    <button class=go id=add-group>Add group</button>
+  <div class=panel>
+    <h2>Your rules</h2>
+    <div class=tw><table id=rule-table>
+      <thead><tr><th>Rule</th><th>Who</th><th>When</th><th>Now</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table></div>
   </div>
-  <div class=tw><table id=group-table><tbody></tbody></table></div>
-
-  <h2>Group filters</h2>
-  <div class=mut>Safe search covers Google, YouTube, Bing and DuckDuckGo. The family filter blocks adult
-    sites using Cloudflare 1.1.1.3, which then sees that group's lookups. An Allow rule overrides it.</div>
-  <div class=tw><table id=filter-table>
-    <thead><tr><th>Group</th><th>Safe search</th><th>Family filter</th></tr></thead>
-    <tbody></tbody>
-  </table></div>
 
   <div class=panel>
-    <h2>Clock</h2>
-    <p>Weekly hours need your time zone. Board time: <span id=board-time>&mdash;</span></p>
+    <h2>Groups</h2>
+    <div class=mut>Add groups here, then pick each device's group on the Devices page.</div>
     <div class=row>
-      <select id=time-zone aria-label="Time zone"></select>
-      <button id=save-zone>Save time zone</button>
+      <input id=group-name maxlength=24 placeholder="Kids" aria-label="New group name">
+      <button class=go id=add-group>Add group</button>
     </div>
+    <div class=tw><table id=group-table><tbody></tbody></table></div>
+  </div>
+
+  <div class=panel>
+    <h2>Group filters</h2>
+    <div class=mut>Safe search covers Google, YouTube, Bing and DuckDuckGo. The family filter blocks adult
+      sites using Cloudflare 1.1.1.3, which then sees that group's lookups. An Allow rule overrides it.</div>
+    <div class=tw><table id=filter-table>
+      <thead><tr><th>Group</th><th>Safe search</th><th>Family filter</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
   </div>
 </section>
 
 
 <!-- ============================ SETTINGS ============================ -->
 <section id=t-settings>
+  <div class=panel>
+    <h2>Clock</h2>
+    <p>Weekly rules need your time zone. Board time: <span id=board-time>&mdash;</span></p>
+    <div class=row>
+      <select id=time-zone aria-label="Time zone"></select>
+      <button id=save-zone>Save time zone</button>
+    </div>
+  </div>
+
   <div class="panel warning" role=alert>
     <h2>⚠️ Advanced settings</h2>
-    <div>A wrong change here can stop the blocker, or your internet names, working.</div>
+    <div>A wrong change below can stop the blocker, or your internet names, working.</div>
     <div>Not sure? Leave it as it is.</div>
   </div>
 

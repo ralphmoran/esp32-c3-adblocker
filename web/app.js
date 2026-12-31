@@ -504,7 +504,7 @@ function drawOverview() {
   const total = stats.blocked + stats.allowed;
   const share = total ? stats.blocked / total : 0;
   donut(share, total > 0);
-  $('share').textContent = (share * 100).toFixed(1) + ' %';
+  $('share').textContent = number(stats.blocked);
   $('total-blocked').textContent = number(stats.blocked);
   $('total-lookups').textContent = number(total);
   $('total-allowed').textContent = number(stats.allowed);

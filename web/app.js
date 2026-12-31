@@ -429,7 +429,7 @@ function drawSchedule() {
     || '<div class=mut>No rules yet.</div>';
 }
 
-// The ten most blocked domains in the board's lookup log, as a ring with its key.
+// The ten most blocked domains in the board's lookup log.
 let topLoaded = 0;
 async function loadTop() {
   if (!$('t-overview').classList.contains('on') || Date.now() - topLoaded < TOP_REFRESH_MS) return;
@@ -438,6 +438,10 @@ async function loadTop() {
   const times = new Map();
   for (const q of lookups) if (q.b) times.set(q.d, (times.get(q.d) || 0) + q.n);
   const top = [...times].sort((a, b) => b[1] - a[1]).slice(0, 10);
+  drawTop('top-ring', 'top-list', top, 'blocked', 'Nothing blocked yet.');
+}
+// A ring split between the named counts, the total in its middle, and a colour key.
+function drawTop(ringId, listId, top, unit, emptyText) {
   const sum = top.reduce((total, [, n]) => total + n, 0);
   let from = 0;
   const arcs = top.map(([, n], i) => {
@@ -446,12 +450,12 @@ async function loadTop() {
     const drawn = top.length > 1 ? Math.max(.5, size - 1) : size;       // a gap between slices
     return `<circle class=s${i} r=40 cx=50 cy=50 pathLength=100 stroke-dasharray="${drawn} 100" stroke-dashoffset=${-start} />`;
   }).join('');
-  $('top-ring').innerHTML = `<svg class=ring viewBox="0 0 100 100" role=img aria-label="${sum} lookups of the top domains">
+  $(ringId).innerHTML = `<svg class=ring viewBox="0 0 100 100" role=img aria-label="${sum} ${unit}">
     <circle class=track r=40 cx=50 cy=50 /><g transform="rotate(-90 50 50)">${arcs}</g>
-    <text x=50 y=51>${number(sum)}</text><text class=small x=50 y=64>blocked</text></svg>`;
-  $('top-list').innerHTML = top.map(([domain, n], i) =>
+    <text x=50 y=51>${number(sum)}</text><text class=small x=50 y=64>${unit}</text></svg>`;
+  $(listId).innerHTML = top.map(([domain, n], i) =>
     `<li><i class=s${i}></i><span title="${esc(domain)}">${esc(domain)}</span><b>${number(n)}</b></li>`).join('')
-    || '<li class=mut>Nothing blocked yet.</li>';
+    || `<li class=mut>${emptyText}</li>`;
 }
 
 // ============================== overview ==============================
@@ -532,6 +536,11 @@ function whyBadge(why) {
   const kind = text === 'blocklist' ? 'list' : text === 'your list' ? 'own' : 'live';
   return `<span class="badge ${kind}">${text}</span>`;
 }
+function drawTopDevices() {
+  const busiest = stats.clients.map(c => [deviceName(c), c.blocked + c.allowed])
+    .filter(([, n]) => n).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  drawTop('device-ring', 'device-list-top', busiest, 'lookups', 'No lookups yet.');
+}
 function drawOverview() {
   const on = stats.blocking !== false;
   $('blockstate').dataset.on = on ? '1' : '0';
@@ -552,6 +561,7 @@ function drawOverview() {
   $('started').textContent = dateText(Date.now() / 1000 - stats.up);
   $('uptime').textContent = stats.uptime;
   drawSchedule();
+  drawTopDevices();
   drawHistory();
   drawTemperature();
   drawMemory();

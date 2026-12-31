@@ -94,7 +94,7 @@ power it retries once at 8.5 dBm. To pin a power level, build with e.g.
 
 | Page | Shows |
 |---|---|
-| Dashboard | Trends, health and board gauges, recent and top blocked, history, schedule |
+| Dashboard | Trends, health and board gauges, top devices, recent and top blocked, history, schedule |
 | Devices | Devices and their group, 24-hour activity columns, each device's lookups |
 | Domains | Your allow and block lists |
 | Rules | Schedules with quick starts, groups, group filters |
@@ -104,6 +104,7 @@ power it retries once at 8.5 dBm. To pin a power level, build with e.g.
 - With no history yet, graphs show zero and `0% last hour`.
 - `Recently blocked` sits above the history; lists show 10 rows per page.
 - *Top blocked* rings the ten busiest blocked domains in the lookup log.
+- *Top devices* rings the five devices with the most lookups.
 - Lists keep a full page's height, even when empty.
 - Reply time is the middle of the last 15 replies.
 - Settings marks the DNS choice in use, under a warning banner.

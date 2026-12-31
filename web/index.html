@@ -95,7 +95,7 @@
     </div>
   </div>
 
-  <div class=charts>
+  <div class="charts four">
     <div class=panel>
       <div class=head><h2>Health</h2></div>
       <div id=reply-gauge></div>
@@ -106,6 +106,12 @@
         <li>Last restart <b id=health-restart></b></li>
       </ul>
       <div class=mut>Not answering? Check your router and internet first.</div>
+    </div>
+
+    <div class=panel>
+      <div class=head><h2>Top devices</h2></div>
+      <div class=mut>The five with the most lookups.</div>
+      <div class=top><div id=device-ring></div><ol class=key id=device-list-top></ol></div>
     </div>
 
     <div class=panel>
@@ -132,14 +138,24 @@
         <tbody></tbody>
       </table></div>
     </div>
-    <div class=panel>
+    <div class="panel side">
       <div class=head><h2>Top blocked</h2></div>
       <div class=mut>The ten most blocked among recent lookups.</div>
-      <div class=top><div id=top-ring></div><ol id=top-list></ol></div>
+      <div class=top><div id=top-ring></div><ol class=key id=top-list></ol></div>
     </div>
   </div>
 
   <div class=dash>
+    <div class="panel side">
+      <div class=head><h2>Share blocked</h2></div>
+      <div id=share-donut></div>
+      <ul class=rows>
+        <li><i class=key-blocked></i> Blocked <b id=share>0 %</b></li>
+        <li><i class=key-allowed></i> Allowed <b id=total-allowed>0</b></li>
+        <li><i></i> Blocklist domains <b id=domain-count>0</b></li>
+      </ul>
+    </div>
+
     <div class=panel>
       <div class=head>
         <h2>Blocking history</h2>
@@ -149,15 +165,6 @@
       <div id=history-chart></div>
     </div>
 
-    <div class=panel>
-      <div class=head><h2>Share blocked</h2></div>
-      <div id=share-donut></div>
-      <ul class=rows>
-        <li><i class=key-blocked></i> Blocked <b id=share>0 %</b></li>
-        <li><i class=key-allowed></i> Allowed <b id=total-allowed>0</b></li>
-        <li><i></i> Blocklist domains <b id=domain-count>0</b></li>
-      </ul>
-    </div>
   </div>
 
   <div class=charts>

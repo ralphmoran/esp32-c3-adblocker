@@ -107,6 +107,9 @@ flowchart LR
 
 - Temperature and memory are gauges; temperature switches between °C and °F.
 - The blocked-share graph covers 24 hours; WiFi signal is live.
+- The signal graph runs -90 to -30 dBm, and stretches for stronger readings.
+- A device not yet identified shows `waiting for address`; turn it on.
+- A rule not yet running shows when it next starts.
 - Activity columns are lookups per clock hour, on one shared scale.
 - All history lives in memory and clears on restart.
 
@@ -424,6 +427,7 @@ Know these before relying on it.
 ## Gotchas (learned the hard way)
 
 - **Mesh WiFi:** the access point is chosen when connecting, not later.
+- **Serial logs need a USB cable;** over WiFi, only the dashboard is available.
 - **Antenna:** boards needing one show weak, jumping signal without it.
 - **Firmware over WiFi:** tap `BOOT`; holding it 5 seconds erases WiFi, password and settings.
 - **iPhones:** Connectivity Assist loads blocked pages over cellular. Turn it off.

@@ -57,7 +57,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           entries=$(( $(stat -c%s blocklist.bin) / 5 ))
-          notes="Auto-built $(date -u +%F) — ${entries} entries (StevenBlack base + Hagezi).
+          notes="Auto-built $(date -u +%F) — ${entries} entries.
 
           Set this as the device's Remote auto-update URL:
           https://github.com/${{ github.repository }}/releases/download/blocklist/blocklist.bin"
@@ -66,4 +66,13 @@ jobs:
           else
             gh release create blocklist --title "Weekly blocklist" --notes "$notes" --latest=false
           fi
-          gh release upload blocklist blocklist.bin downloads.txt badge.json --clobber
+          gh release upload blocklist blocklist.bin downloads.txt --clobber
+      # The badge service refuses release links, so the number lives on its own one-commit branch.
+      - name: Publish the badge number
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir badge && cp badge.json badge/ && cd badge
+          git init -q && git add badge.json
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -qm "Downloads badge"
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/${{ github.repository }}" HEAD:badges

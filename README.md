@@ -2,7 +2,7 @@
 
 [![Build and tests](https://github.com/ralphmoran/esp32-c3-adblocker/actions/workflows/build.yml/badge.svg)](https://github.com/ralphmoran/esp32-c3-adblocker/actions/workflows/build.yml)
 [![License: MIT](https://img.shields.io/github/license/ralphmoran/esp32-c3-adblocker)](LICENSE)
-[![Blocklist downloads per month](https://img.shields.io/endpoint?url=https%3A%2F%2Fgithub.com%2Fralphmoran%2Fesp32-c3-adblocker%2Freleases%2Fdownload%2Fblocklist%2Fbadge.json)](https://github.com/ralphmoran/esp32-c3-adblocker/releases/tag/blocklist)
+[![Blocklist downloads per month](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fralphmoran%2Fesp32-c3-adblocker%2Fbadges%2Fbadge.json)](https://github.com/ralphmoran/esp32-c3-adblocker/releases/tag/blocklist)
 ![Boards](https://img.shields.io/badge/boards-ESP32--C3%20%7C%20ESP32-blue)
 ![PlatformIO](https://img.shields.io/badge/built%20with-PlatformIO-orange)
 ![Last commit](https://img.shields.io/github/last-commit/ralphmoran/esp32-c3-adblocker)
@@ -209,7 +209,8 @@ Everything is under *Settings* at **http://c3adblock.local**, or the board's IP:
   ```
 
 The default list (about 800 KB) is too big to replace over WiFi.
-The same workflow counts downloads for the badge at the top.
+That weekly list holds about 60k domains, fewer than the default.
+The same workflow counts its downloads for the badge at the top.
 
 **4 MB flash tradeoff:** firmware OTA needs *two* app slots, which leaves ~1.3 MB for the
 blocklist (**~250k domains max**). The aggressive 537k "ultimate" list only fits the

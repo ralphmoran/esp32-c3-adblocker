@@ -38,6 +38,20 @@ jobs:
           test $((size % 5)) -eq 0                  # whole 40-bit entries
           test "$size" -gt 250000                   # >50k entries, catches a silently shrunk list
           test "$size" -lt 650000                   # updatable over WiFi
+      # GitHub only keeps a running total per file, and replacing the file resets it. So note
+      # the total before each replacement and add up the last 30 days for the README badge.
+      - name: Count downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          count=$(gh api "repos/${{ github.repository }}/releases/tags/blocklist" \
+            --jq '[.assets[] | select(.name == "blocklist.bin") | .download_count] | add // 0') || count=0
+          gh release download blocklist -p downloads.txt || true
+          echo "$(date -u +%F) $count" >> downloads.txt
+          since=$(date -u -d '30 days ago' +%F)
+          awk -v since="$since" '$1 >= since' downloads.txt > recent.txt && mv recent.txt downloads.txt
+          month=$(awk '{ n += $2 } END { print n + 0 }' downloads.txt)
+          printf '{"schemaVersion":1,"label":"downloads/month","message":"%s","color":"blue"}\n' "$month" > badge.json
       - name: Publish to the 'blocklist' release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -52,4 +66,4 @@ jobs:
           else
             gh release create blocklist --title "Weekly blocklist" --notes "$notes" --latest=false
           fi
-          gh release upload blocklist blocklist.bin --clobber
+          gh release upload blocklist blocklist.bin downloads.txt badge.json --clobber

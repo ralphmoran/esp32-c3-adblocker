@@ -233,7 +233,7 @@ The dashboard at **http://c3adblock.local** does it all:
   `https://github.com/ralphmoran/esp32-c3-adblocker/releases/download/blocklist/blocklist.bin`
 - **Firmware** — tap the board's `BOOT` button once (XIAO: `B`, beside the USB plug; do not
   hold), then within 5 minutes upload `.pio/build/c3/firmware.bin` under *Firmware update*.
-  The same tap lifts the sign-in slowdown that wrong guesses from others cause.
+  For 1 minute, the same tap also lifts the sign-in slowdown caused by others' wrong guesses.
   To watch the board meanwhile, connect USB and run `pio device monitor`. Or push over WiFi from the CLI:
   ```bash
   pio run -t upload --upload-port c3adblock.local --upload-protocol espota

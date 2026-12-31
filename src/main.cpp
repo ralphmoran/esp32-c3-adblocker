@@ -715,12 +715,16 @@ static String htmlEscape(const String& s) {
 // ---------- login ----------
 static const char* ADMIN_USER = "admin";
 static LockoutTable lockouts;
-// A short BOOT press proves someone is at the board: it opens network updates and lifts the
-// brake that strangers' wrong guesses put on new sign-ins.
+// A short BOOT press proves someone is at the board: it opens network updates and, for the
+// first minute only, lifts the brake that strangers' wrong guesses put on new sign-ins.
 static const uint32_t UPDATE_WINDOW_MS = 300000;
 static uint32_t updateUntil = 0;                        // 0 = closed
 static bool updatesAllowed() { return updateUntil && (int32_t)(updateUntil - millis()) > 0; }
-static bool mayTry(uint32_t ip) { return updatesAllowed() || lockouts.takeTurn(ip, millis()); }
+static const uint32_t SIGNIN_WINDOW_MS = 60000;   // short: guessing is unbraked meanwhile
+static bool mayTry(uint32_t ip) {
+  const bool justPressed = updatesAllowed() && updateUntil - millis() > UPDATE_WINDOW_MS - SIGNIN_WINDOW_MS;
+  return justPressed || lockouts.takeTurn(ip, millis());
+}
 static const uint32_t OTA_CLIENT = 1;   // lockout key for OTA (never a real client address)
 enum class Login { Ok, NoPassword, Locked, Denied };
 
@@ -1218,7 +1222,7 @@ static void pollResetButton() {
   if (digitalRead(RESET_PIN) != LOW) {
     if (since && (int32_t)(millis() - since) >= 50) {      // a short press, debounced
       updateUntil = (millis() + UPDATE_WINDOW_MS) | 1;
-      Serial.println("[ota] network firmware updates open for 5 minutes; sign-in brake off");
+      Serial.println("[ota] network firmware updates open for 5 minutes; sign-in brake off for 1");
     }
     since = 0; return;
   }

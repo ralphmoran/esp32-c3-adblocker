@@ -32,7 +32,11 @@ const ZONES = [
   ['Sydney', 'AEST-10AEDT,M10.1.0,M4.1.0/3', 'Australia/Sydney'],
 ];
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const BAN = 0, BLOCK = 1;            // rule actions; 2 is allow
+const BAN = 0, BLOCK = 1, ALLOW = 2; // rule actions
+// Why a lookup ended as it did, in the board's order (see Outcome in domain_rules.h).
+const WHY = ['Allowed', 'Allowed · paused', 'Allowed · your list', 'Allowed · by rule', 'Allowed · family filter',
+  'Safe search', 'Blocked · family filter', 'Blocked · list', 'Blocked · rule', 'Blocked · banned'];
+const FAMILY_BLOCKED = WHY.indexOf('Blocked · family filter');
 const SAFE_SEARCH = 1, FAMILY = 2;   // group filter switches
 
 // ============================== helpers ===============================
@@ -379,20 +383,38 @@ function drawDevices() {
 const openDevice = () => (location.hash.match(/^#devices\/([0-9.]+)$/) || [])[1];
 
 const covers = (rule, domain) => domain === rule || domain.endsWith('.' + rule);
-// What can be done about one lookup. A lookup stopped by a rule offers to lift
-// that rule, because "Allow" would not override it.
-function lookupActions(lookup, device) {
+// The block or ban that applies to this lookup right now, whatever happened last time.
+function blockNow(lookup, device) {
   const active = stats.rules.filter(r => r.on && (r.g ? r.g === device.group : r.mac === device.mac));
-  if (lookup.b && active.some(r => r.a === BAN)) return '<a class=btn href=#rules>Banned by a rule</a>';
-  const hit = active.find(r => r.a === BLOCK && covers(r.d, lookup.d));
-  if (hit) return actionButton('/rule?del=' + hit.id, hit.g ? 'Unblock for group' : 'Unblock here');
+  if (active.some(r => r.a === BAN)) return { ban: true };
+  const rule = active.find(r => r.a === BLOCK && covers(r.d, lookup.d));
+  if (rule) return { rule };
+  const listed = stats.custom.find(d => covers(d, lookup.d));
+  return listed ? { listed } : null;
+}
+// What can be done about one lookup. Whatever is blocking it now can be lifted here,
+// because "Allow" would not override a rule.
+function lookupActions(lookup, device) {
+  const now = blockNow(lookup, device);
+  if (now && now.ban) return '<a class=btn href=#rules>Banned by a rule</a>';
+  if (now && now.rule) return actionButton('/rule?del=' + now.rule.id, now.rule.g ? 'Unblock for group' : 'Unblock here');
+  if (now) return actionButton('/unblock?d=' + query(now.listed), 'Unblock everywhere');
+  // Only an Allow rule gets past the family filter.
+  if (lookup.w === FAMILY_BLOCKED)
+    return device.mac ? actionButton(ruleUrl(ALLOW, lookup.d, 'mac=' + device.mac), 'Allow here') : '';
+  if (lookup.b) return actionButton('/allow?d=' + query(lookup.d), 'Allow everywhere');
 
-  let html = actionButton((lookup.b ? '/allow' : '/addblock') + '?d=' + query(lookup.d), lookup.b ? 'Allow' : 'Block');
-  if (!lookup.b && device.mac) {
+  let html = actionButton('/addblock?d=' + query(lookup.d), 'Block everywhere');
+  if (device.mac) {
     html += ' ' + actionButton(ruleUrl(BLOCK, lookup.d, 'mac=' + device.mac), 'Block here');
     if (device.group) html += ' ' + actionButton(ruleUrl(BLOCK, lookup.d, 'g=' + device.group), 'Block for group');
   }
   return html;
+}
+// The result of the latest lookup, plus a note when the next one will be refused.
+function resultText(lookup, device) {
+  const note = !lookup.b && blockNow(lookup, device) ? '<br><span class=mut>blocked from now on</span>' : '';
+  return (WHY[lookup.w] || '') + note;
 }
 
 async function drawActivity() {
@@ -410,7 +432,7 @@ async function drawActivity() {
   showRows('activity-table', lookups
     .filter(e => e.ip === ip && (wanted === '' || String(e.b ? 1 : 0) === wanted))
     .sort((a, b) => a.ago - b.ago)
-    .map(e => `<tr><td>${esc(e.d)}</td><td class=${e.b ? 'b' : 'a'}>${e.b ? 'Blocked' : 'Allowed'}</td>
+    .map(e => `<tr><td>${esc(e.d)}</td><td class=${e.b ? 'b' : 'a'}>${resultText(e, device)}</td>
       <td>${e.n}</td><td>${ago(e.ago)}</td><td class=end>${lookupActions(e, device)}</td></tr>`), 'no recent lookups');
 }
 $('device-chart').addEventListener('pointermove', e => {
@@ -479,11 +501,19 @@ function whenText(r) {
 }
 const ruleState = r => r.on ? 'active now' : r.until && r.until * 1000 < Date.now() ? 'ended' : 'waiting';
 
+// Domains blocked or allowed for every device, shown beside the rules.
+function everyoneRows() {
+  const row = (name, url) => `<tr><td>${esc(name)}</td><td>Everyone</td><td>always</td>
+     <td><span class="badge live">active now</span></td><td class=end>${actionButton(url, 'remove')}</td></tr>`;
+  return stats.custom.map(d => row('Block ' + d, '/unblock?d=' + query(d)))
+    .concat(stats.allow.map(d => row('Allow ' + d, '/unallow?d=' + query(d))));
+}
+
 function drawRules() {
   showRows('rule-table', stats.rules.map(r =>
     `<tr><td>${esc(ruleName(r))}</td><td>${esc(targetName(r))}</td><td>${esc(whenText(r))}</td>
      <td><span class="badge ${r.on ? 'live' : ''}">${ruleState(r)}</span></td>
-     <td class=end>${actionButton('/rule?del=' + r.id, 'remove')}</td></tr>`), 'no rules yet');
+     <td class=end>${actionButton('/rule?del=' + r.id, 'remove')}</td></tr>`).concat(everyoneRows()), 'no rules yet');
 
   const filterSwitch = (group, flag, label) =>
     `<input type=checkbox data-filter=${group.id} data-value=${group.filter ^ flag}

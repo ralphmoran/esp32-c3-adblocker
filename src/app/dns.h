@@ -137,11 +137,22 @@ static void learnSafeAddress(const PendingQuery& q, int n) {
       StateGuard g; safeAddress[i] = ip;
     }
 }
+// The family resolver refused this one: log and count it as blocked, not allowed.
+static void noteFiltered(const PendingQuery& q, int n) {
+  char domain[256]; uint16_t qtype = 0; int qend = 0;
+  if (!parseQuery(buf, n, domain, &qtype, &qend)) return;
+  StateGuard g;
+  queries.filtered(domain, q.ip);
+  Dev* c = getClient(q.ip);
+  if (c->allowed) { c->allowed--; c->blocked++; }
+  if (totalAllowed) { totalAllowed--; totalBlocked++; }
+}
 // Only a reply from the resolver asked, carrying the ID and question we sent, is relayed.
 static void relayReply(const Packet& p, int n) {
   PendingQuery q;
   if (p.port != UPSTREAM_PORT || !pending.take(buf, n, millis(), (uint32_t)p.from, q)) return;
   if (!q.ip) { learnSafeAddress(q, n); return; }   // our own lookup: nobody to relay to
+  if (q.server == (uint32_t)FAMILY_DNS && isNullAnswer(buf, n, q.questionLen)) noteFiltered(q, n);
   if (n >= MAX_UDP_REPLY) n = truncateReply(buf, q.questionLen);
   buf[0] = q.clientId >> 8; buf[1] = q.clientId & 0xFF;
   reply(IPAddress(q.ip), q.port, n);
@@ -163,8 +174,9 @@ static void answerQuery(const Packet& p, int qlen) {
     bool ruled = !ban && rule == Verdict::Blocked;
     bool listed = !ban && rule == Verdict::None && blockingOn && dl && !isAllowed(domain) && (numHashes || custom.n) && isBlocked(domain);
     blocked = ban || ruled || listed;
-    if (dl) queries.add(domain, (uint32_t)cip, blocked, millis());
-    if (listed) recentBlocked.add(domain, (uint32_t)cip, true, millis());
+    Outcome outcome = ban ? Outcome::Banned : ruled ? Outcome::RuleBlocked : listed ? Outcome::ListBlocked
+                    : rule == Verdict::Allowed ? Outcome::AllowedByRule : !blockingOn ? Outcome::Paused
+                    : dl && isAllowed(domain) ? Outcome::OnAllowList : Outcome::Allowed;
     if (blocked) { totalBlocked++; c->blocked++; }
     else         { totalAllowed++; c->allowed++; }
     c->activity.count();
@@ -176,9 +188,15 @@ static void answerQuery(const Packet& p, int qlen) {
       if (t >= 0) {
         safeIp = safeAddress[t] ? safeAddress[t] : SAFE_TARGETS[t].fallback;
         safePending = !safeIp;
+        outcome = Outcome::SafeSearch;
       }
     }
-    if (filter & FILTER_FAMILY && rule != Verdict::Allowed) upstream = FAMILY_DNS;
+    if (filter & FILTER_FAMILY && rule != Verdict::Allowed) {
+      upstream = FAMILY_DNS;
+      if (outcome != Outcome::SafeSearch) outcome = Outcome::FamilyChecked;
+    }
+    if (dl) queries.add(domain, (uint32_t)cip, outcome, millis());
+    if (listed) recentBlocked.add(domain, (uint32_t)cip, outcome, millis());
   }
   if (blocked) reply(cip, cport, buildAnswer(qend, qtype));
   else if (safeIp) reply(cip, cport, buildAnswer(qend, qtype, safeIp));

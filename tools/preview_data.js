@@ -13,7 +13,8 @@ const sample = {
     custom: ['ads.example.com'], allow: ['school.example'],
     recent: [{ d: 'tracker.example.net', ip: '192.168.1.20', b: 1, n: 3, ago: 12 }],
   },
-  '/queries.json': [{ d: 'video.example.com', ip: '192.168.1.20', b: 0, n: 2, ago: 40 }],
+  '/queries.json': [{ d: 'video.example.com', ip: '192.168.1.20', b: 0, w: 4, n: 2, ago: 40 }, { d: 'adult.example', ip: '192.168.1.20', b: 1, w: 6, n: 1, ago: 5 },
+    { d: 'ads.example.com', ip: '192.168.1.20', b: 0, w: 0, n: 1, ago: 90 }],
   '/activity.json': {
     step: 3600,
     devices: ['192.168.1.20', '192.168.1.21'].map((ip, d) =>

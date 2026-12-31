@@ -40,6 +40,19 @@ static void test_only_the_resolver_asked_may_answer() {
   TEST_ASSERT_TRUE(t.take(REPLY, sizeof(REPLY), 1, DNS, q));
 }
 
+static void test_a_null_address_means_the_resolver_refused() {
+  uint8_t r[sizeof(REPLY) + 16];
+  memcpy(r, REPLY, sizeof(REPLY));
+  r[7] = 1;                                              // one answer
+  const uint8_t a[] = {0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 0, 0, 0, 0};
+  memcpy(r + sizeof(REPLY), a, sizeof(a));
+  TEST_ASSERT_TRUE(isNullAnswer(r, sizeof(r), QL));
+  TEST_ASSERT_FALSE(isNullAnswer(r, sizeof(r) - 1, QL));  // cut short
+  r[sizeof(r) - 1] = 7;
+  TEST_ASSERT_FALSE(isNullAnswer(r, sizeof(r), QL));
+  TEST_ASSERT_FALSE(isNullAnswer(REPLY, sizeof(REPLY), QL));
+}
+
 static void test_full_table_drops_the_oldest() {
   PendingTable<2> t; PendingQuery q;
   t.add(0x1234, 1, 1, 1, REPLY + 12, QL, 100, DNS);
@@ -91,6 +104,7 @@ int main(int, char**) {
   RUN_TEST(test_reply_returns_to_its_client);
   RUN_TEST(test_wrong_id_question_or_late_reply_is_refused);
   RUN_TEST(test_only_the_resolver_asked_may_answer);
+  RUN_TEST(test_a_null_address_means_the_resolver_refused);
   RUN_TEST(test_full_table_drops_the_oldest);
   RUN_TEST(test_only_plain_queries_are_accepted);
   RUN_TEST(test_oversized_reply_is_cut_to_the_question);

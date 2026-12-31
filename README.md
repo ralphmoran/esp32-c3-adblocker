@@ -358,7 +358,8 @@ Know these before relying on it.
 
 **Activity log**
 - Holds 300 entries (classic ESP32: 100), shared by all devices.
-- One entry per domain, device and result; repeats raise `Times`.
+- One entry per domain and device, showing its latest result and reason.
+- `Blocked · family filter` appears once the family resolver answers `0.0.0.0`.
 - When full, the busiest device loses its own oldest entry.
 - *Recently blocked* separately keeps 20.
 - Lives in memory: a reboot or power cut erases it.

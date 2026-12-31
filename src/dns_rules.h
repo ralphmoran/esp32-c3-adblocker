@@ -19,6 +19,27 @@ inline int truncateReply(uint8_t* reply, int questionLen) {
   return 12 + questionLen;
 }
 
+// True when a reply holds the address 0.0.0.0 or ::, how a filtering resolver says no.
+inline bool isNullAnswer(const uint8_t* msg, int len, int questionLen) {
+  if (len < 12) return false;
+  int at = 12 + questionLen;
+  for (int left = (msg[6] << 8) | msg[7]; left > 0; left--) {
+    while (at < len && msg[at] && (msg[at] & 0xC0) != 0xC0) at += msg[at] + 1;   // skip the name
+    at += at < len && (msg[at] & 0xC0) == 0xC0 ? 2 : 1;
+    if (at + 10 > len) return false;
+    const int type = (msg[at] << 8) | msg[at + 1], size = (msg[at + 8] << 8) | msg[at + 9];
+    at += 10;
+    if (at + size > len) return false;
+    if ((type == 1 && size == 4) || (type == 28 && size == 16)) {
+      int i = 0;
+      while (i < size && !msg[at + i]) i++;
+      if (i == size) return true;
+    }
+    at += size;
+  }
+  return false;
+}
+
 // The banned devices, kept even while they are away. A ban follows the hardware address;
 // the IP is only used when a MAC is unknown (not learned yet).
 struct Ban { uint8_t mac[6]; uint32_t ip; };

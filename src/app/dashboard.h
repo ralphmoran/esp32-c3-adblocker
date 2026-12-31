@@ -5,7 +5,7 @@
 // Domains in a log entry passed normalizeDomain(), so they need no JSON escaping.
 template <typename E>
 static String entryJson(const E& e) {
-  return String("{\"d\":\"") + e.domain + "\",\"ip\":\"" + IPAddress(e.ip).toString() + "\",\"b\":" + (e.blocked ? 1 : 0) +
+  return String("{\"d\":\"") + e.domain + "\",\"ip\":\"" + IPAddress(e.ip).toString() + "\",\"b\":" + (isRefused(e.outcome) ? 1 : 0) + ",\"w\":" + (int)e.outcome +
          ",\"n\":" + e.count + ",\"ago\":" + (millis() - e.when) / 1000 + "}";
 }
 // Replies go out in pieces of about 1 KB, so no big string is ever built on the heap.
@@ -153,7 +153,7 @@ static void sampleHistory() {
   if (millis() - sampledAtMs < HISTORY_STEP_S * 1000UL) return;
   sampledAtMs = millis();
   StateGuard g;
-  history.add(totalBlocked - lastBlocked, totalAllowed - lastAllowed);
+  history.add(totalBlocked - lastBlocked, totalAllowed > lastAllowed ? totalAllowed - lastAllowed : 0);
   lastBlocked = totalBlocked; lastAllowed = totalAllowed;
 }
 static void handleStats() {

@@ -56,29 +56,44 @@ inline bool parseMac(const char* s, uint8_t* mac) {
   return any != 0;
 }
 
-// The last N distinct (domain, device, result) lookups, in RAM only: no flash wear,
+// What happened to a lookup, and why. The dashboard lists these in the same order;
+// everything from FamilyBlocked on means the device was refused.
+enum class Outcome : uint8_t {
+  Allowed, Paused, OnAllowList, AllowedByRule, FamilyChecked, SafeSearch,
+  FamilyBlocked, ListBlocked, RuleBlocked, Banned
+};
+inline bool isRefused(Outcome o) { return o >= Outcome::FamilyBlocked; }
+
+// The last N distinct (domain, device) lookups, in RAM only: no flash wear,
 // nothing kept after a reboot. The size is fixed at compile time, so logging can never
 // run the board out of memory. When full, the device holding the most entries gives up its
 // oldest, so a chatty device cannot erase a quiet one's history.
 template <int N>
 class QueryLog {
 public:
-  struct Entry { char domain[DOMAIN_MAX + 1]; bool blocked; uint16_t count; uint32_t ip, when; };
+  struct Entry { char domain[DOMAIN_MAX + 1]; Outcome outcome; uint16_t count; uint32_t ip, when; };
 
-  void add(const char* raw, uint32_t ip, bool blocked, uint32_t now) {
+  // One row per domain and device, showing what happened to its latest lookup.
+  void add(const char* raw, uint32_t ip, Outcome outcome, uint32_t now) {
     char d[DOMAIN_MAX + 1];
     if (!normalizeDomain(raw, d)) return;
-    int slot = -1;
-    for (int i = 0; i < used && slot < 0; i++)
-      if (entries[i].ip == ip && entries[i].blocked == blocked && !strcmp(entries[i].domain, d)) slot = i;
+    int slot = find(d, ip);
     if (slot < 0) {
       if (used < N) slot = used++;
       else slot = victim(now);
       memcpy(entries[slot].domain, d, sizeof(d));
-      entries[slot].blocked = blocked; entries[slot].ip = ip; entries[slot].count = 0;
+      entries[slot].ip = ip; entries[slot].count = 0; entries[slot].outcome = outcome;
     }
+    // A filtered name stays filtered while it is still being sent to the family resolver.
+    if (!(entries[slot].outcome == Outcome::FamilyBlocked && outcome == Outcome::FamilyChecked)) entries[slot].outcome = outcome;
     entries[slot].when = now;
     if (entries[slot].count < UINT16_MAX) entries[slot].count++;   // stops there, never wraps to 0
+  }
+  // The family resolver refused a name it was asked about.
+  void filtered(const char* raw, uint32_t ip) {
+    char d[DOMAIN_MAX + 1];
+    const int slot = normalizeDomain(raw, d) ? find(d, ip) : -1;
+    if (slot >= 0) entries[slot].outcome = Outcome::FamilyBlocked;
   }
   int size() const { return used; }
   const Entry& at(int i) const { return entries[i]; }
@@ -87,6 +102,11 @@ public:
   }
 
 private:
+  int find(const char* d, uint32_t ip) const {
+    for (int i = 0; i < used; i++)
+      if (entries[i].ip == ip && !strcmp(entries[i].domain, d)) return i;
+    return -1;
+  }
   // Oldest entry of the biggest holder; between equals, the older one. One pass per device.
   int victim(uint32_t now) const {
     uint8_t counted[(N + 7) / 8] = {};

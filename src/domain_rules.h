@@ -82,6 +82,9 @@ public:
   }
   int size() const { return used; }
   const Entry& at(int i) const { return entries[i]; }
+  void move(uint32_t from, uint32_t to) {      // a device changed address
+    for (int i = 0; i < used; i++) if (entries[i].ip == from) entries[i].ip = to;
+  }
 
 private:
   // Oldest entry of the biggest holder; between equals, the older one. One pass per device.

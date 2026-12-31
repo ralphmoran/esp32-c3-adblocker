@@ -80,8 +80,18 @@ static void test_parse_mac() {
   TEST_ASSERT_FALSE(parseMac("zz:00:00:aa:bb:fc", m));
 }
 
+static void test_log_entries_follow_a_device_to_its_new_address() {
+  QueryLog<4> log;
+  log.add("a.com", 1, false, 10);
+  log.add("b.com", 2, false, 20);
+  log.move(1, 3);
+  TEST_ASSERT_EQUAL_UINT32(3, log.at(0).ip);
+  TEST_ASSERT_EQUAL_UINT32(2, log.at(1).ip);
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_log_entries_follow_a_device_to_its_new_address);
   RUN_TEST(test_parse_mac);
   RUN_TEST(test_normalize_domain);
   RUN_TEST(test_clean_device_name);

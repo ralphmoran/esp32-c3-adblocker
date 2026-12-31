@@ -55,7 +55,7 @@ private:
 struct PendingQuery {
   bool active;
   uint16_t upstreamId, clientId, port, questionLen;
-  uint32_t ip, when;
+  uint32_t ip, when, server;  // server: the resolver asked, the only one allowed to answer
   uint64_t question;          // hash of the question section, so a reply must match it
 };
 
@@ -65,13 +65,13 @@ template <int N>
 class PendingTable {
 public:
   void add(uint16_t upstreamId, uint16_t clientId, uint32_t ip, uint16_t port,
-           const uint8_t* question, int len, uint32_t now) {
+           const uint8_t* question, int len, uint32_t now, uint32_t server) {
     int slot = 0;
     for (int i = 0; i < N; i++) {
       if (!slots[i].active) { slot = i; break; }
       if (now - slots[i].when > now - slots[slot].when) slot = i;
     }
-    slots[slot] = {true, upstreamId, clientId, port, (uint16_t)len, ip, now, hash(question, len)};
+    slots[slot] = {true, upstreamId, clientId, port, (uint16_t)len, ip, now, server, hash(question, len)};
   }
 
   // How many lookups are still waiting for the resolver.
@@ -82,12 +82,12 @@ public:
   }
 
   // `reply` is a whole DNS message. Fills `out` and frees the slot when it answers one.
-  bool take(const uint8_t* reply, int len, uint32_t now, PendingQuery& out) {
+  bool take(const uint8_t* reply, int len, uint32_t now, uint32_t server, PendingQuery& out) {
     if (len < 12) return false;
     const uint16_t id = (uint16_t)((reply[0] << 8) | reply[1]);
     for (int i = 0; i < N; i++) {
       PendingQuery& p = slots[i];
-      if (!p.active || p.upstreamId != id || now - p.when > PENDING_TIMEOUT_MS) continue;
+      if (!p.active || p.upstreamId != id || p.server != server || now - p.when > PENDING_TIMEOUT_MS) continue;
       if (len < 12 + p.questionLen || hash(reply + 12, p.questionLen) != p.question) continue;
       out = p; p.active = false;
       return true;

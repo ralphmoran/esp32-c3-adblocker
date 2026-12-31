@@ -30,5 +30,8 @@ template <int N>
 struct Buckets {
   uint16_t n[N];
   void count() { if (n[N - 1] < 65535) n[N - 1]++; }
+  void add(const Buckets& other) {
+    for (int i = 0; i < N; i++) n[i] = n[i] + other.n[i] > 65535 ? 65535 : n[i] + other.n[i];
+  }
   void shift() { memmove(n, n + 1, sizeof(n) - sizeof(n[0])); n[N - 1] = 0; }
 };

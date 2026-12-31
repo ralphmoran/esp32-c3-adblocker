@@ -75,88 +75,59 @@
     <span class=mut id=rules-now></span>
   </div>
 
-  <div class=dash>
-    <div class=dash-main>
-      <div class=stats>
-        <div class="panel stat">
-          <div class=spark id=spark-blocked></div>
-          <div>
-            <h3>Blocked</h3>
-            <div class=figure><b id=total-blocked>0</b> <span class=trend id=trend-blocked></span></div>
-            <div class=mut>Since restart</div>
-          </div>
-        </div>
-        <div class="panel stat">
-          <div class=spark id=spark-lookups></div>
-          <div>
-            <h3>Lookups</h3>
-            <div class=figure><b id=total-lookups>0</b> <span class=trend id=trend-lookups></span></div>
-            <div class=mut>Since restart</div>
-          </div>
-        </div>
-      </div>
-
-      <div class=panel>
-        <div class=head>
-          <h2>Blocking history</h2>
-          <ul class=keys><li><i class=key-allowed></i> Allowed</li><li><i class=key-blocked></i> Blocked</li></ul>
-          <span class=mut>Last 24 hours</span>
-        </div>
-        <div id=history-chart></div>
-      </div>
-
-      <div class=panel>
-        <div class=head><h2>Recently blocked</h2></div>
-        <div class=mut>A site or app broken? Find its domain here and allow it. Cleared on reboot.</div>
-        <div class=tw><table id=recent-table>
-          <thead><tr><th>Domain</th><th>Device</th><th>Why</th><th>Times</th><th>Ago</th><th></th></tr></thead>
-          <tbody></tbody>
-        </table></div>
-      </div>
-
-      <div class=panel>
-        <h2>Devices</h2>
-        <div class=pies>
-          <figure><div id=device-pie></div><figcaption>Devices listed<br><b id=device-count></b></figcaption></figure>
-          <figure><div id=peak-pie></div><figcaption>Busiest moment<br><b id=peak-waiting></b></figcaption></figure>
-        </div>
-        <div class=mut>Past the device limit, the quietest is unlisted but still served.
-          A full "busiest moment" means lookups may be dropped and retried.</div>
+  <div class=stats>
+    <div class="panel stat">
+      <div class=spark id=spark-blocked></div>
+      <div>
+        <h3>Blocked</h3>
+        <div class=figure><b id=total-blocked>0</b> <span class=trend id=trend-blocked></span></div>
+        <div class=mut>Since restart</div>
       </div>
     </div>
-
-    <div class=dash-side>
-      <div class=panel>
-        <div class=head><h2>Share blocked</h2></div>
-        <div id=share-donut></div>
-        <ul class=rows>
-          <li><i class=key-blocked></i> Blocked <b id=share>0 %</b></li>
-          <li><i class=key-allowed></i> Allowed <b id=total-allowed>0</b></li>
-          <li><i></i> Blocklist domains <b id=domain-count>0</b></li>
-        </ul>
-      </div>
-
-      <div class=panel>
-        <div class=head><h2>Schedule</h2><a href=#rules>Manage</a></div>
-        <div class=week id=week></div>
-        <div id=schedule></div>
-      </div>
-
-      <div class=panel>
-        <div class=head><h2>Health</h2></div>
-        <div id=reply-gauge></div>
-        <div class=mut>Time the upstream resolver takes to answer, recent average.</div>
-        <ul class=rows>
-          <li>Internet lookups <b id=health-state></b></li>
-          <li>Unanswered <b id=health-lost></b></li>
-          <li>Last restart <b id=health-restart></b></li>
-        </ul>
-        <div class=mut>Not answering? Check your router and internet first.</div>
+    <div class="panel stat">
+      <div class=spark id=spark-lookups></div>
+      <div>
+        <h3>Lookups</h3>
+        <div class=figure><b id=total-lookups>0</b> <span class=trend id=trend-lookups></span></div>
+        <div class=mut>Since restart</div>
       </div>
     </div>
   </div>
 
+  <div class=dash>
+    <div class=panel>
+      <div class=head>
+        <h2>Blocking history</h2>
+        <ul class=keys><li><i class=key-allowed></i> Allowed</li><li><i class=key-blocked></i> Blocked</li></ul>
+        <span class=mut>Last 24 hours</span>
+      </div>
+      <div id=history-chart></div>
+    </div>
+
+    <div class=panel>
+      <div class=head><h2>Share blocked</h2></div>
+      <div id=share-donut></div>
+      <ul class=rows>
+        <li><i class=key-blocked></i> Blocked <b id=share>0 %</b></li>
+        <li><i class=key-allowed></i> Allowed <b id=total-allowed>0</b></li>
+        <li><i></i> Blocklist domains <b id=domain-count>0</b></li>
+      </ul>
+    </div>
+  </div>
+
   <div class=charts>
+    <div class=panel>
+      <div class=head><h2>Health</h2></div>
+      <div id=reply-gauge></div>
+      <div class=mut>Time the upstream resolver takes to answer, recent average.</div>
+      <ul class=rows>
+        <li>Internet lookups <b id=health-state></b></li>
+        <li>Unanswered <b id=health-lost></b></li>
+        <li>Last restart <b id=health-restart></b></li>
+      </ul>
+      <div class=mut>Not answering? Check your router and internet first.</div>
+    </div>
+
     <div class=panel>
       <h2>Board temperature</h2>
       <div id=temperature-gauge></div>
@@ -172,12 +143,37 @@
     </div>
 
     <div class=panel>
+      <div class=head><h2>Schedule</h2><a href=#rules>Manage</a></div>
+      <div class=week id=week></div>
+      <div id=schedule></div>
+    </div>
+
+    <div class=panel>
       <h2>WiFi signal</h2>
       <div class=hero><span id=signal-word>&mdash;</span> <span class=signal id=signal-bars><i></i><i></i><i></i><i></i></span></div>
       <div class=mut><span id=signal-dbm></span> Above -67 dBm is good. Live.</div>
       <div class=mut id=signal-ap></div>
       <div class=chart id=signal-chart></div>
     </div>
+
+    <div class=panel>
+      <h2>Devices</h2>
+      <div class=pies>
+        <figure><div id=device-pie></div><figcaption>Devices listed<br><b id=device-count></b></figcaption></figure>
+        <figure><div id=peak-pie></div><figcaption>Busiest moment<br><b id=peak-waiting></b></figcaption></figure>
+      </div>
+      <div class=mut>Past the device limit, the quietest is unlisted but still served.
+        A full "busiest moment" means lookups may be dropped and retried.</div>
+    </div>
+  </div>
+
+  <div class=panel>
+    <div class=head><h2>Recently blocked</h2></div>
+    <div class=mut>A site or app broken? Find its domain here and allow it. Cleared on reboot.</div>
+    <div class=tw><table id=recent-table>
+      <thead><tr><th>Domain</th><th>Device</th><th>Why</th><th>Times</th><th>Ago</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table></div>
   </div>
 </section>
 

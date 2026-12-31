@@ -6,7 +6,7 @@ const REFRESH_MS = 3000;
 const HISTORY_REFRESH_MS = 60000;    // the board adds a point every 5 minutes
 const ACTIVITY_REFRESH_MS = 3000; // 15000;
 const LIVE_POINTS = 200;             // 10 minutes of 3-second readings
-const rowsPerPage = () => matchMedia('(max-width: 620px), (max-height: 500px)').matches ? 5 : 10;
+const rowsPerPage = () => matchMedia('(max-width: 620px), (pointer: coarse) and (max-height: 500px)').matches ? 5 : 10;
 // The board refuses changes without this header, which other websites cannot send.
 const HEADERS = { 'X-Requested-With': 'c3-adblock' };
 // Time zones offered: [label, the board's spelling, the browser's name].
@@ -226,9 +226,10 @@ function dial(id, { value, min, max, bands, tick, text }) {
     }).join('');
     const ticks = Array.from({ length: 21 }, (_, i) =>
       `<path class=notch d="M${point(i * 9, i % 5 ? 68 : 64).join(' ')}L${point(i * 9, 71).join(' ')}" />`).join('');
-    box.innerHTML = `<svg class=gauge viewBox="0 0 260 172" role=img>${segments}${ticks}
-      <path class=needle d="M${CX - 70} ${CY}L${CX} ${CY - 5}A5 5 0 0 1 ${CX} ${CY + 5}Z" /><circle class=pivot cx=${CX} cy=${CY} r=8 />
-      <text class=value x=${CX} y=150></text><text class=word x=${CX} y=168></text></svg>`;
+    box.innerHTML = `<svg class=gauge viewBox="0 0 260 178" role=img>${segments}${ticks}
+      <g class=pointer><path class=needle d="M${CX - 73} ${CY}L${CX} ${CY - 5}L${CX + 15} ${CY - 3}A3 3 0 0 1 ${CX + 15} ${CY + 3}L${CX} ${CY + 5}Z" />
+        <circle class=hub cx=${CX} cy=${CY} r=10 /><circle class=pin cx=${CX} cy=${CY} r=3.500 /></g>
+      <text class=value x=${CX} y=157></text><text class=word x=${CX} y=174></text></svg>`;
   }
   // The band the needle is in lights up, and names itself under the number.
   const at = Math.max(0, bands.findIndex(b => value < b.to));
@@ -240,6 +241,7 @@ function dial(id, { value, min, max, bands, tick, text }) {
   const label = box.querySelector('.word');
   label.textContent = word;
   label.setAttribute('class', 'word ' + bands[band].kind);
+  box.querySelector('.pointer').setAttribute('class', 'pointer ' + bands[band].kind);      // the needle wears the band's colour
   box.querySelector('svg').setAttribute('aria-label', text);
 }
 function pie(id, part, whole) {

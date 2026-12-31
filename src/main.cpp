@@ -933,7 +933,7 @@ static void handleStats() {
   {
     StateGuard g;
     head = "{\"ip\":\"" + WiFi.localIP().toString() + "\",\"blocked\":" + totalBlocked + ",\"allowed\":" + totalAllowed +
-           ",\"domains\":" + numHashes + ",\"rssi\":" + WiFi.RSSI() + ",\"temp\":" + String(temperatureRead(), 1) +
+           ",\"domains\":" + numHashes + ",\"rssi\":" + WiFi.RSSI() + ",\"ap\":\"" + WiFi.BSSIDstr() + "\",\"channel\":" + WiFi.channel() + ",\"temp\":" + String(temperatureRead(), 1) +
            ",\"heap\":" + ESP.getFreeHeap() + ",\"minHeap\":" + lowestHeap() + ",\"totalRam\":" + TOTAL_RAM + ",\"maxDevices\":" + MAX_CLIENTS + ",\"peakWaiting\":" + peakWaiting + ",\"maxWaiting\":" + MAX_PENDING + ",\"uptime\":\"" + ut + "\",\"up\":" + up +
            ",\"dns\":\"" + upstreamDns.toString() + "\",\"dnsSource\":\"" + upstreamSource + "\"" +
            ",\"upurl\":\"" + jesc(updateUrl) + "\",\"upiv\":" + updateIntervalH + ",\"upstat\":\"" + jesc(updateStatus) + "\"" +
@@ -1320,7 +1320,14 @@ static bool connectWiFi() {
   const char* ssid = ss.c_str();
   const char* pass = pw.c_str();
   Serial.printf("WiFi: connecting to \"%s\"\n", ssid);
-  WiFi.mode(WIFI_STA); WiFi.setSleep(false); WiFi.begin(ssid, pass);
+  WiFi.mode(WIFI_STA); WiFi.setSleep(false);
+#if !defined(ESP8266)
+  // Mesh networks share one name: look at every channel and join the strongest point,
+  // not the first one found. Costs a few seconds at startup.
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+#endif
+  WiFi.begin(ssid, pass);
 #if defined(WIFI_TX_POWER) && !defined(ESP8266)
   WiFi.setTxPower((wifi_power_t)WIFI_TX_POWER);    // e.g. -DWIFI_TX_POWER=WIFI_POWER_8_5dBm
 #endif

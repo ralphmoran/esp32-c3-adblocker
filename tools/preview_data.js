@@ -1,7 +1,7 @@
 // Sample answers for tools/preview_page.py, so the dashboard runs without a board.
 const sample = {
   '/stats.json': {
-    ip: '192.168.1.60', blocked: 1240, allowed: 4310, domains: 251177, rssi: -50, temp: 41.5, heap: 57000, minHeap: 41000, totalRam: 327680,
+    ip: '192.168.1.60', blocked: 1240, allowed: 4310, domains: 251177, rssi: -50, ap: '02:00:00:00:00:AA', channel: 6, temp: 41.5, heap: 57000, minHeap: 41000, totalRam: 327680,
     uptime: '1d 2h 5m', up: 93900, dns: '9.9.9.9', dnsSource: 'built-in', blocking: true, maxDevices: 96, peakWaiting: 11, maxWaiting: 64,
     clock: 'Tue 09:15', clockSet: true, tz: 'PST8PDT,M3.2.0,M11.1.0',
     clients: [

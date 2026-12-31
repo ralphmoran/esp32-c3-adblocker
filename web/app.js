@@ -295,6 +295,7 @@ function drawSignal() {
   $('signal-word').textContent = word;
   $('signal-bars').querySelectorAll('i').forEach((bar, i) => bar.classList.toggle('lit', i < lit));
   $('signal-dbm').textContent = stats.rssi + ' dBm.';
+  $('signal-ap').textContent = stats.ap ? `Joined to access point ${stats.ap}, channel ${stats.channel}.` : '';
   keepReading(live.signal, stats.rssi);
   drawGraph('signal-chart', live.signal, { min: -90, max: -30, unit: 'dBm' });
 }

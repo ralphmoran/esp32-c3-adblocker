@@ -94,13 +94,20 @@
     </div>
   </div>
 
-  <div class=panel>
-    <div class=head><h2>Recently blocked</h2></div>
-    <div class=mut>A site or app broken? Find its domain here and allow it. Cleared on reboot.</div>
-    <div class=tw><table id=recent-table>
-      <thead><tr><th>Domain</th><th>Device</th><th>Why</th><th>Times</th><th>Ago</th><th></th></tr></thead>
-      <tbody></tbody>
-    </table></div>
+  <div class=dash>
+    <div class=panel>
+      <div class=head><h2>Recently blocked</h2></div>
+      <div class=mut>A site or app broken? Find its domain here and allow it. Cleared on reboot.</div>
+      <div class=tw><table id=recent-table>
+        <thead><tr><th>Domain</th><th>Device</th><th>Why</th><th>Times</th><th>Ago</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </div>
+    <div class=panel>
+      <div class=head><h2>Top blocked</h2></div>
+      <div class=mut>The five most blocked among recent lookups.</div>
+      <div class=top><div id=top-ring></div><ol id=top-list></ol></div>
+    </div>
   </div>
 
   <div class=dash>
@@ -128,7 +135,7 @@
     <div class=panel>
       <div class=head><h2>Health</h2></div>
       <div id=reply-gauge></div>
-      <div class=mut>Time the upstream resolver takes to answer, recent average.</div>
+      <div class=mut>Time the upstream resolver takes to answer, middle of the last 15.</div>
       <ul class=rows>
         <li>Internet lookups <b id=health-state></b></li>
         <li>Unanswered <b id=health-lost></b></li>

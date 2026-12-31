@@ -91,7 +91,7 @@ static int nextPacket(Packet& p) {
 // How the resolver is doing. Written by the DNS task, copied by the web side under the lock.
 struct Health {
   uint32_t asked, answered;    // lookups sent upstream, and replies to them
-  uint32_t replyMs;            // how long a reply takes, recent average
+  ReplyTimes times;            // how long the last replies took
   uint32_t waiting, sentAt;    // unanswered right now, and when one was last sent
   uint32_t unheard, unheardAt; // sent since the last reply, and when the first of those left
 };
@@ -169,7 +169,7 @@ static void relayReply(const Packet& p, int n) {
   {
     StateGuard g;
     const uint32_t took = millis() - q.when;
-    health.replyMs = health.replyMs ? (health.replyMs * 7 + took) / 8 : took;
+    health.times.add(took);
     health.answered++;
     health.unheard = 0;
     if (health.waiting) health.waiting--;

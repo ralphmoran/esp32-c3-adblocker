@@ -174,7 +174,7 @@ static String healthJson() {
   const uint32_t lost = h.asked > h.answered + pendingNow ? h.asked - h.answered - pendingNow : 0;
   // Three or more sent, none answered within the time allowed: the resolver is unreachable.
   const bool down = h.unheard >= 3 && millis() - h.unheardAt > PENDING_TIMEOUT_MS;
-  return String("\"health\":{\"asked\":") + h.asked + ",\"lost\":" + lost + ",\"replyMs\":" + h.replyMs +
+  return String("\"health\":{\"asked\":") + h.asked + ",\"lost\":" + lost + ",\"replyMs\":" + h.times.median() +
          ",\"down\":" + (down ? "true" : "false") + ",\"restart\":\"" + restartReason() + "\"}";
 }
 static void handleStats() {

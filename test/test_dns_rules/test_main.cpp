@@ -99,6 +99,16 @@ static void test_ban_without_mac_and_full_list() {
   TEST_ASSERT_EQUAL_INT(1, l.size());
 }
 
+void test_one_slow_reply_does_not_move_the_reply_time(void) {
+  ReplyTimes times = {};
+  TEST_ASSERT_EQUAL_UINT32(0, times.median());
+  for (int i = 0; i < 20; i++) times.add(16);
+  times.add(1000);
+  TEST_ASSERT_EQUAL_UINT32(16, times.median());
+  for (int i = 0; i < ReplyTimes::N; i++) times.add(200);      // a real slowdown does show
+  TEST_ASSERT_EQUAL_UINT32(200, times.median());
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_reply_returns_to_its_client);
@@ -110,5 +120,6 @@ int main(int, char**) {
   RUN_TEST(test_oversized_reply_is_cut_to_the_question);
   RUN_TEST(test_ban_follows_the_device_not_the_address);
   RUN_TEST(test_ban_without_mac_and_full_list);
+  RUN_TEST(test_one_slow_reply_does_not_move_the_reply_time);
   return UNITY_END();
 }

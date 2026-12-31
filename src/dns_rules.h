@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <algorithm>
 
 static const uint32_t PENDING_TIMEOUT_MS = 3000;
 
@@ -71,6 +72,25 @@ private:
   }
   Ban items[N] = {};
   int used = 0;
+};
+
+// The last reply times. Their middle value ignores the odd slow lookup, which an average does not.
+struct ReplyTimes {
+  static const int N = 15;
+  uint16_t ms[N];
+  uint8_t count, next;
+  void add(uint32_t took) {
+    ms[next] = took > 0xFFFF ? 0xFFFF : (uint16_t)took;
+    next = (next + 1) % N;
+    if (count < N) count++;
+  }
+  uint32_t median() const {                    // 0 = nothing answered yet
+    if (!count) return 0;
+    uint16_t sorted[N];
+    memcpy(sorted, ms, sizeof(ms));
+    std::nth_element(sorted, sorted + count / 2, sorted + count);
+    return sorted[count / 2];
+  }
 };
 
 struct PendingQuery {

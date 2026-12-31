@@ -501,7 +501,24 @@ function whenText(r) {
   if (r.until) parts.push('until ' + dateText(r.until));
   return parts.join(', ') || 'always';
 }
-const ruleState = r => r.on ? 'active now' : r.until && r.until * 1000 < Date.now() ? 'ended' : 'waiting';
+// Whether a rule is running, and if not, when it will next start (in the board's time).
+function ruleState(r) {
+  if (r.on) return 'active now';
+  if (r.until && r.until * 1000 < Date.now()) return 'ended';
+  if (r.from * 1000 > Date.now()) return 'starts ' + dateText(r.from);
+  const [day, time] = (stats.clock || '').split(' ');
+  const today = DAYS.indexOf(day);
+  if (!r.days || today < 0) return 'waiting for the clock';
+  const [hours, minutes] = time.split(':').map(Number);
+  const start = r.start === r.end ? 0 : r.start;                       // all day begins at midnight
+  for (let ahead = 0; ahead <= 7; ahead++) {
+    const weekday = (today + ahead) % 7;
+    if (!(r.days >> weekday & 1) || (!ahead && start <= hours * 60 + minutes)) continue;
+    const at = new Date(2000, 0, 1, 0, start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return 'starts ' + (ahead === 0 ? '' : ahead === 1 ? 'tomorrow ' : DAYS[weekday] + ' ') + at;
+  }
+  return 'waiting';
+}
 
 // Domains blocked or allowed for every device, shown beside the rules.
 function everyoneRows() {

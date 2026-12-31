@@ -7,6 +7,7 @@ const sample = {
     clients: [
       { ip: '192.168.1.20', name: 'Kid iPad', mac: '02:00:00:00:00:01', blocked: 320, allowed: 900, banned: false, group: 1, ruled: true },
       { ip: '192.168.1.21', name: '', mac: '02:00:00:00:00:02', blocked: 90, allowed: 700, banned: false, group: 0, ruled: false },
+      { ip: '192.168.1.22', name: '', mac: '00:00:00:00:00:00', blocked: 0, allowed: 0, banned: true, group: 0, ruled: false },
     ],
     groups: [{ id: 1, name: 'Kids', filter: 1 }],
     rules: [{ id: 1, a: 0, g: 1, mac: '', d: '', days: 62, start: 480, end: 1080, from: 0, until: 0, on: true }],

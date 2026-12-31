@@ -125,6 +125,8 @@ function showRows(id, rows, emptyText) {
 // The latest /stats.json answer, shared by the drawing functions below.
 let stats = { clients: [], groups: [], rules: [] };
 const deviceName = device => device.name || device.ip;
+// Names, groups and rules follow the hardware address, which an absent device has not told us.
+const identified = device => !!device.mac && device.mac !== '00:00:00:00:00:00';
 
 // ============================== graphs ================================
 // A small line graph. points: [{time, value}], value null = nothing to show.
@@ -366,15 +368,15 @@ function drawDevices() {
     const title = c.name ? `${esc(c.name)}<br><span class=mut>${c.ip}</span>` : c.ip;
     const tag = c.banned ? ' <span class=tag>BANNED</span>' : c.ruled ? ' <span class=tag>BLOCKED BY RULE</span>' : '';
     return `<tr><td>${title}${tag}</td>
-      <td><select data-mac="${c.mac}" aria-label=Group>${groupOptions(c.group)}</select></td>
-      <td>${c.mac}</td>
+      <td><select data-mac="${c.mac}" aria-label=Group ${identified(c) ? '' : 'disabled'}>${groupOptions(c.group)}</select></td>
+      <td>${identified(c) ? c.mac : '<span class=mut>waiting for address</span>'}</td>
       <td class=b>${number(c.blocked)}</td>
       <td class=a>${number(c.allowed)}</td>
       <td>${countsFor(c.ip) ? smallColumns(countsFor(c.ip)) : ''}</td>
       <td class=end>
         <a class=btn href="#devices/${c.ip}">Activity</a>
         <button class=ban data-u="/ban?ip=${c.ip}">${c.banned ? 'Unban' : 'Ban'}</button>
-        <button data-rename="${c.mac}" data-name="${esc(c.name)}">Name</button>
+        <button data-rename="${c.mac}" data-name="${esc(c.name)}" ${identified(c) ? '' : 'disabled title="Turn the device on first"'}>Name</button>
       </td></tr>`;
   }), 'no devices yet');
 }
@@ -401,11 +403,11 @@ function lookupActions(lookup, device) {
   if (now) return actionButton('/unblock?d=' + query(now.listed), 'Unblock everywhere');
   // Only an Allow rule gets past the family filter.
   if (lookup.w === FAMILY_BLOCKED)
-    return device.mac ? actionButton(ruleUrl(ALLOW, lookup.d, 'mac=' + device.mac), 'Allow here') : '';
+    return identified(device) ? actionButton(ruleUrl(ALLOW, lookup.d, 'mac=' + device.mac), 'Allow here') : '';
   if (lookup.b) return actionButton('/allow?d=' + query(lookup.d), 'Allow everywhere');
 
   let html = actionButton('/addblock?d=' + query(lookup.d), 'Block everywhere');
-  if (device.mac) {
+  if (identified(device)) {
     html += ' ' + actionButton(ruleUrl(BLOCK, lookup.d, 'mac=' + device.mac), 'Block here');
     if (device.group) html += ' ' + actionButton(ruleUrl(BLOCK, lookup.d, 'g=' + device.group), 'Block for group');
   }
@@ -524,7 +526,7 @@ function drawRules() {
 
   const options =
     stats.groups.map(g => `<option value="g=${g.id}">Group: ${esc(g.name)}</option>`).join('') +
-    stats.clients.filter(c => c.mac !== '00:00:00:00:00:00')
+    stats.clients.filter(identified)
       .map(c => `<option value="mac=${c.mac}">${esc(deviceName(c))}</option>`).join('');
   const target = $('rule-target');
   if (document.activeElement !== target && target.dataset.html !== options) {

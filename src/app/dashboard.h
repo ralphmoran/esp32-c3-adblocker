@@ -158,6 +158,7 @@ static void sampleHistory() {
 }
 static void handleStats() {
   if (!requireLogin()) return;
+  learnMacs();
   const uint32_t up = uptimeSeconds();
   char ut[24]; snprintf(ut, sizeof(ut), "%lud %luh %lum", (unsigned long)(up/86400), (unsigned long)((up%86400)/3600), (unsigned long)((up%3600)/60));
   uint32_t blockedTotal, allowedTotal;

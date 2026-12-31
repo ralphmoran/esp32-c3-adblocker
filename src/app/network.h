@@ -29,17 +29,19 @@ static void startClock() {
 
 // ---------- client table ----------
 // The address table belongs to the network stack, so it is read from inside its context.
-struct MacQuery { ip4_addr_t ip; uint8_t mac[6]; };
+struct MacQuery { ip4_addr_t ip; uint8_t mac[6]; bool ask; };   // ask: if unknown, send an ARP request
 static esp_err_t findMac(void* context) {
   MacQuery& q = *static_cast<MacQuery*>(context);
   struct eth_addr* eth = nullptr; const ip4_addr_t* found = nullptr;
   for (struct netif* nif = netif_list; nif; nif = nif->next)
-    if (etharp_find_addr(nif, &q.ip, &eth, &found) >= 0 && eth) { memcpy(q.mac, eth->addr, 6); break; }
+    if (etharp_find_addr(nif, &q.ip, &eth, &found) >= 0 && eth) { memcpy(q.mac, eth->addr, 6); return ESP_OK; }
+  if (q.ask && netif_default) etharp_request(netif_default, &q.ip);
   return ESP_OK;
 }
-static void getMac(uint32_t ip, uint8_t* mac) {
+static void getMac(uint32_t ip, uint8_t* mac, bool ask = false) {
   MacQuery q = {};
   q.ip.addr = ip;
+  q.ask = ask;
   esp_netif_tcpip_exec(findMac, &q);
   memcpy(mac, q.mac, 6);
 }
@@ -82,6 +84,23 @@ static Dev* getClient(uint32_t ip) {          // never fails: a full table forge
   c->ip = ip; c->blocked = c->allowed = 0; c->lastSeen = now; c->activity = {};
   getMac(ip, c->mac);
   return mergeByMac(slot);
+}
+// A row made while its device could not be identified (off, or not yet heard from) is
+// looked up again for the dashboard. A device that is on answers in time for the next refresh.
+static void learnMacs() {
+  for (int i = 0;; i++) {
+    uint32_t ip;
+    {
+      StateGuard g;
+      if (i >= numClients) return;
+      if (macKnown(clients[i].mac)) continue;
+      ip = clients[i].ip;
+    }
+    uint8_t mac[6]; getMac(ip, mac, true);
+    if (!macKnown(mac)) continue;
+    StateGuard g;
+    if (i < numClients && clients[i].ip == ip) { memcpy(clients[i].mac, mac, 6); mergeByMac(i); }
+  }
 }
 
 // ---------- upstream resolver ----------

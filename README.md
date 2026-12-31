@@ -22,7 +22,7 @@ query in ──▶ extract domain ──▶ FNV-1a hash (+ parent suffixes)
 |---|---|
 | Passwords | Chosen on an encrypted setup page; nothing compiled in |
 | Login | Required everywhere; lockout after five wrong passwords |
-| Dashboard | Tabs, gauges, graphs, names, allow list, safe buttons |
+| Dashboard | Sidebar, gauges, graphs, dark and light, phone layout |
 | Filters | Safe search and family filtering per group |
 | WiFi | Joins the strongest access point on mesh networks |
 | Time | From your router, public servers, or your browser |
@@ -105,7 +105,10 @@ flowchart LR
 | Rules | Schedules with quick starts, groups, group filters |
 | Settings | Time zone; advanced: lists, upstream DNS, firmware, WiFi |
 
-- Temperature, memory and reply time are needle dials with named colour bands.
+- Temperature, memory and reply time are needle dials; the current band glows.
+- With no history yet, graphs show zero and `0% last hour`.
+- `Recently blocked` sits above the history; lists show 10 rows per page.
+- Settings marks the DNS choice in use, under a warning banner.
 - Temperature switches between °C and °F.
 - *Health* shows resolver reply time, unanswered lookups and the last restart reason.
 - The sun or moon button switches dark and light; the browser remembers it.
@@ -457,7 +460,7 @@ Know these before relying on it.
 ## Done / how it could grow
 
 - ✅ Web dashboard — per-device activity, bans, names, block and allow lists
-- ✅ Gauges for temperature and memory; graphs for blocking, signal, device activity
+- ✅ Gauges for temperature, memory and reply time; blocking, signal and device graphs
 - ✅ Device groups and scheduled ban, block and allow rules
 - ✅ Safe search and family filtering per group
 - ✅ mDNS (`c3adblock.local`) for discovery

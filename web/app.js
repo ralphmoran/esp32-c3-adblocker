@@ -6,7 +6,7 @@ const REFRESH_MS = 3000;
 const HISTORY_REFRESH_MS = 60000;    // the board adds a point every 5 minutes
 const ACTIVITY_REFRESH_MS = 3000; // 15000;
 const LIVE_POINTS = 200;             // 10 minutes of 3-second readings
-const rowsPerPage = () => matchMedia('(max-width: 620px)').matches ? 5 : 10;
+const rowsPerPage = () => matchMedia('(max-width: 620px), (max-height: 500px)').matches ? 5 : 10;
 // The board refuses changes without this header, which other websites cannot send.
 const HEADERS = { 'X-Requested-With': 'c3-adblock' };
 // Time zones offered: [label, the board's spelling, the browser's name].
@@ -94,7 +94,7 @@ const pages = {};
 // What the search box holds; every table shows only the rows that mention it.
 let searchText = '';
 const textOf = row => row.replace(/<select.*?<\/select>/g, '').replace(/<[^>]*>/g, ' ').toLowerCase();
-// Draws one page of rows; Prev/Next appear only when there is more than one page.
+// Draws one page of rows, with Prev/Next under any table that has some.
 function showRows(id, allRows, emptyText) {
   const table = $(id);
   // Redrawing would close an open drop-down inside the table.
@@ -124,7 +124,7 @@ function showRows(id, allRows, emptyText) {
       if (step) { pages[id] += step; load(); }
     };
   }
-  const html = !last ? '' :
+  const html = !rows.length ? '' :
     `<button data-step=-1 ${page ? '' : 'disabled'}>Prev</button>
      <span class=mut>${page + 1} / ${last + 1} (${rows.length})</span>
      <button data-step=1 ${page < last ? '' : 'disabled'}>Next</button>`;
@@ -327,15 +327,14 @@ function hourlyHistory() {
 function drawHistory() {
   const box = $('history-chart');
   if (!history24 || pointedAt(box)) return;
-  if (!history24.points.length) { box.innerHTML = '<div class=mut>Appears a few minutes after the board starts.</div>'; return; }
   const hours = hourlyHistory();
   const W = Math.max(280, box.clientWidth || 700), H = 240, LEFT = 38, TOP = 52, BOTTOM = 22;
   const most = Math.max(4, ...hours.map(h => Math.max(h.blocked, h.allowed)));
   const slot = (W - LEFT) / hours.length, wide = Math.max(2, slot * .32);
   const y = value => TOP + (H - TOP - BOTTOM) * (1 - value / most);
   const bar = (x, value, kind) => {
-    const top = y(value), floor = H - BOTTOM, r = Math.min(wide / 2, floor - top);
-    return value ? `<path class=${kind} d="M${x} ${floor}V${top + r}Q${x} ${top} ${x + wide / 2} ${top}Q${x + wide} ${top} ${x + wide} ${top + r}V${floor}Z" />` : '';
+    const floor = H - BOTTOM, top = Math.min(y(value), floor - 2), r = Math.min(wide / 2, floor - top);   // zero keeps a stub
+    return `<path class=${kind} d="M${x} ${floor}V${top + r}Q${x} ${top} ${x + wide / 2} ${top}Q${x + wide} ${top} ${x + wide} ${top + r}V${floor}Z" />`;
   };
   const grid = [0, .25, .5, .75, 1].map(part => {
     const value = Math.round(most * part);
@@ -349,7 +348,8 @@ function drawHistory() {
       <rect x=${x} y=${TOP} width=${slot} height=${H - TOP - BOTTOM} fill=transparent />
       ${bar(x + slot / 2 - wide - 1, h.allowed, 'allowed')}${bar(x + slot / 2 + 1, h.blocked, 'blocked')}</g>${label}`;
   }).join('');
-  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height=${H} role=img aria-label="Allowed and blocked lookups per hour">${grid}${columns}</svg><div class=tip></div>`;
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height=${H} role=img aria-label="Allowed and blocked lookups per hour">${grid}${columns}</svg><div class=tip></div>
+    ${hours.some(h => h.blocked || h.allowed) ? '' : '<div class=mut>No history yet. The board adds a point every 5 minutes.</div>'}`;
   showTip(box.querySelector('.picked'));
 }
 // The floating note over one hour of the history chart.
@@ -366,24 +366,27 @@ $('history-chart').addEventListener('pointermove', e => showTip(e.target.closest
 
 // A filled line with dashed guides, no scale: the shape of the last 24 hours.
 function sparkline(id, values) {
-  const step = 200 / Math.max(1, values.length - 1), most = Math.max(1, ...values);
+  const step = 200 / (values.length - 1), most = Math.max(1, ...values);
   const line = values.map((v, i) => `${i ? 'L' : 'M'}${(i * step).toFixed(1)} ${(60 - 56 * v / most).toFixed(1)}`).join('');
   const marks = [25, 60, 95, 130, 165].map(x => `<line class=mark x1=${x} x2=${x} y1=0 y2=62 />`).join('');
-  $(id).innerHTML = !values.length ? '' : `<svg viewBox="0 0 200 62" preserveAspectRatio=none aria-hidden=true>
+  $(id).innerHTML = `<svg viewBox="0 0 200 62" preserveAspectRatio=none aria-hidden=true>
     ${marks}<path class=area d="${line}L200 62L0 62Z" /><path class=line d="${line}" /></svg>`;
 }
-// The last hour against the one before it.
+// The last hour against the one before it. With no earlier hour to compare, say what there is.
 function trend(id, values) {
   const sum = list => list.reduce((a, b) => a + b, 0);
   const now = sum(values.slice(-12)), before = sum(values.slice(-24, -12));
-  const change = before ? Math.round(100 * (now - before) / before) : null;
-  $(id).textContent = change === null ? '' : `${change < 0 ? '▼' : '▲'} ${Math.abs(change)}% last hour`;
+  const change = values.length >= 24 && before ? Math.round(100 * (now - before) / before) : now ? null : 0;
+  const arrow = change > 0 ? '▲' : change < 0 ? '▼' : '●';
+  $(id).textContent = change === null ? `● ${number(now)} last hour` : `${arrow} ${Math.abs(change)}% last hour`;
 }
 function drawTrends() {
   const blocked = history24.points.map(p => p[0]), all = history24.points.map(p => p[0] + p[1]);
   const coarse = values => values.reduce((out, v, i) => { if (i % 6) out[out.length - 1] += v; else out.push(v); return out; }, []);
-  sparkline('spark-blocked', coarse(blocked));
-  sparkline('spark-lookups', coarse(all));
+  // A young board has little history: the missing hours are drawn as zero.
+  const day = values => coarse(Array(Math.max(0, 288 - values.length)).fill(0).concat(values));
+  sparkline('spark-blocked', day(blocked));
+  sparkline('spark-lookups', day(all));
   trend('trend-blocked', blocked);
   trend('trend-lookups', all);
 }

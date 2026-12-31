@@ -18,6 +18,11 @@
   <symbol id=i-search viewBox="0 0 24 24"><path d="M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4-4" /></symbol>
   <symbol id=i-sun viewBox="0 0 24 24"><path d="M12 8a4 4 0 100 8 4 4 0 000-8zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2" /></symbol>
   <symbol id=i-moon viewBox="0 0 24 24"><path d="M20 14A8 8 0 0110 4a8 8 0 1010 10z" /></symbol>
+  <symbol id=i-alert viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4M12 17v.5" /></symbol>
+  <symbol id=i-upload viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 20h16" /></symbol>
+  <symbol id=i-refresh viewBox="0 0 24 24"><path d="M20 12a8 8 0 11-2.500-5.800M20 4v5h-5" /></symbol>
+  <symbol id=i-chip viewBox="0 0 24 24"><path d="M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4" /></symbol>
+  <symbol id=i-wifi viewBox="0 0 24 24"><path d="M3 9a13 13 0 0118 0M6.500 12.500a8 8 0 0111 0M10 16a3 3 0 014 0M12 19.500v.5" /></symbol>
   <symbol id=i-menu viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" /></symbol>
 </svg>
 
@@ -328,86 +333,86 @@
 
 <!-- ============================ SETTINGS ============================ -->
 <section id=t-settings>
-  <div class=panel>
-    <h2>Clock</h2>
-    <p>Weekly rules need your time zone. Board time: <span id=board-time>&mdash;</span></p>
-    <div class=row>
-      <select id=time-zone aria-label="Time zone"></select>
-      <button id=save-zone>Save time zone</button>
+  <div class=alert role=alert>
+    <svg class=icon><use href="#i-alert" /></svg>
+    <div><b>Advanced settings</b>
+      <span>A wrong change can stop the blocker, or your internet names. Not sure? Leave it.</span></div>
+  </div>
+
+  <div class=settings>
+    <div class="panel wide">
+      <div class=title><span class=chip><svg class=icon><use href="#i-clock" /></svg></span><h2>Clock</h2></div>
+      <p>Weekly rules need your time zone. Board time: <b id=board-time>&mdash;</b></p>
+      <div class=row>
+        <select id=time-zone aria-label="Time zone"></select>
+        <button id=save-zone>Save time zone</button>
+      </div>
     </div>
-  </div>
 
-  <div class="panel warning" role=alert>
-    <h2>⚠️ Advanced settings</h2>
-    <div>A wrong change below can stop the blocker, or your internet names, working.</div>
-    <div>Not sure? Leave it as it is.</div>
-  </div>
-
-  <div class=panel>
-    <h2>Upload blocklist</h2>
-    <p>Build <code>blocklist.bin</code> with <code>tools/build_blocklist.py</code>. No USB needed.</p>
-    <p class=risk>Risk: a bad list can block sites you need.</p>
-    <form id=list-form class=row>
-      <input type=file id=list-file accept=.bin>
-      <button>Upload blocklist</button>
-      <span id=list-message class=mut></span>
-    </form>
-  </div>
-
-  <div class=panel>
-    <h2>Automatic blocklist update</h2>
-    <p>Downloads a prebuilt <code>blocklist.bin</code> on a schedule. Last: <span id=update-status>&mdash;</span></p>
-    <p class=risk>Risk: only use an address you trust.</p>
-    <div class=row>
-      <input id=update-url placeholder="https://host/blocklist.bin" aria-label="Update URL">
-      every <input id=update-hours size=3 value=24 aria-label=Hours>h
-      <button id=save-update>Save</button>
-      <button id=fetch-now>Fetch now</button>
+    <div class="panel wide">
+      <div class=title><span class=chip><svg class=icon><use href="#i-globe" /></svg></span><h2>Upstream DNS</h2></div>
+      <p>Who answers the lookups this board does not block.</p>
+      <p class=risk>A wrong address stops every website loading.</p>
+      <div class=choices>
+        <button data-dns-mode=reset><b>Quad9 (default)</b><span>Also blocks known malware sites.</span></button>
+        <button data-dns-ip=1.1.1.1><b>Cloudflare</b><span>Fast, filters nothing.</span></button>
+        <button data-dns-ip=1.1.1.3><b>Cloudflare X</b><span>Filters adult content and malware.</span></button>
+        <button data-dns-ip=94.140.14.14><b>AdGuard</b><span>Also blocks ads; your Allow list cannot undo that.</span></button>
+        <button data-dns-mode=router><b>Router's DNS</b><span>Whatever your router or provider uses.</span></button>
+      </div>
+      <div class=row>
+        <input id=dns-ip placeholder="9.9.9.9" size=16 aria-label="Upstream DNS address">
+        <button id=save-dns>Use this address</button>
+        <span id=dns-source class=mut></span>
+      </div>
     </div>
-  </div>
 
-  <div class=panel>
-    <h2>Upstream DNS</h2>
-    <p>Who answers the lookups this board does not block.</p>
-    <p class=risk>Risk: a wrong address stops every website loading.</p>
-    <ul>
-      <li><b>Quad9</b> (default): also blocks known malware sites.</li>
-      <li><b>Cloudflare</b>: fast, filters nothing.</li>
-      <li><b>Cloudflare X</b>: filters adult content and malware.</li>
-      <li><b>AdGuard</b>: also blocks ads itself; your Allow list cannot undo that.</li>
-      <li><b>Router's DNS</b>: whatever your router or internet provider uses.</li>
-    </ul>
-    <div class=row>
-      <input id=dns-ip placeholder="9.9.9.9" size=16 aria-label="Upstream DNS address">
-      <button id=save-dns>Save</button>
-      <span id=dns-source class=mut></span>
+    <div class=panel>
+      <div class=title><span class=chip><svg class=icon><use href="#i-upload" /></svg></span><h2>Upload blocklist</h2></div>
+      <p>Build <code>blocklist.bin</code> with <code>tools/build_blocklist.py</code>. No USB needed.</p>
+      <p class=risk>A bad list can block sites you need.</p>
+      <form id=list-form class=row>
+        <input type=file id=list-file accept=.bin aria-label="Blocklist file">
+        <button class=go>Upload blocklist</button>
+        <span id=list-message class=mut></span>
+      </form>
     </div>
-    <div class=row>
-      <button data-dns-mode=reset>Quad9 (default)</button>
-      <button data-dns-ip=1.1.1.1>Cloudflare</button>
-      <button data-dns-ip=1.1.1.3>Cloudflare X</button>
-      <button data-dns-ip=94.140.14.14>AdGuard</button>
-      <button data-dns-mode=router>Use router's DNS</button>
+
+    <div class=panel>
+      <div class=title><span class=chip><svg class=icon><use href="#i-refresh" /></svg></span><h2>Automatic updates</h2></div>
+      <p>Downloads a prebuilt <code>blocklist.bin</code> on a schedule. Last: <span id=update-status>&mdash;</span></p>
+      <p class=risk>Only use an address you trust.</p>
+      <div class=row>
+        <input id=update-url placeholder="https://host/blocklist.bin" aria-label="Update URL">
+      </div>
+      <div class=row>
+        every <input id=update-hours size=3 value=24 inputmode=numeric aria-label=Hours> hours
+        <button class=go id=save-update>Save</button>
+        <button id=fetch-now>Fetch now</button>
+      </div>
     </div>
-  </div>
 
-  <div class=panel>
-    <h2>Firmware update</h2>
-    <p>Upload <code>.pio/build/&lt;env&gt;/firmware.bin</code>. First tap the board's BOOT button once
-       (marked B on XIAO, beside the USB plug; do not hold). Then click Flash firmware within 5 minutes.</p>
-    <p class=risk>Risk: a wrong file can leave the board needing a USB cable.</p>
-    <form id=firmware-form class=row>
-      <input type=file id=firmware-file accept=.bin>
-      <button>Flash firmware</button>
-      <span id=firmware-message class=mut></span>
-    </form>
-  </div>
+    <div class=panel>
+      <div class=title><span class=chip><svg class=icon><use href="#i-chip" /></svg></span><h2>Firmware update</h2></div>
+      <ol>
+        <li>Tap the board's BOOT button once (B on XIAO). Do not hold.</li>
+        <li>Choose <code>.pio/build/&lt;env&gt;/firmware.bin</code>.</li>
+        <li>Click Flash firmware within 5 minutes.</li>
+      </ol>
+      <p class=risk>A wrong file can leave the board needing a USB cable.</p>
+      <form id=firmware-form class=row>
+        <input type=file id=firmware-file accept=.bin aria-label="Firmware file">
+        <button class=go>Flash firmware</button>
+        <span id=firmware-message class=mut></span>
+      </form>
+    </div>
 
-  <div class=panel>
-    <h2>WiFi</h2>
-    <p>Forgets this network and reopens the setup page. The admin password stays.</p>
-    <p class=risk>Risk: your home loses internet names until setup is finished.</p>
-    <button class=danger id=forget-wifi>Forget WiFi</button>
+    <div class="panel zone">
+      <div class=title><span class=chip><svg class=icon><use href="#i-wifi" /></svg></span><h2>WiFi</h2></div>
+      <p>Forgets this network and reopens the setup page. The admin password stays.</p>
+      <p class=risk>Your home loses internet names until setup is finished.</p>
+      <button class=danger id=forget-wifi>Forget WiFi</button>
+    </div>
   </div>
 </section>
 </main>

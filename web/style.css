@@ -77,7 +77,6 @@ button.round { display: grid; place-items: center; width: 38px; height: 38px; pa
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 16px; min-width: 0; }
 .mut, .panel p { color: var(--mut); font-size: 12px; margin: 4px 0 10px; }
 .panel p.risk { color: var(--warn); }
-.warning { border-color: var(--warn); border-left-width: 4px; }
 #offline { display: none; border-color: var(--bad); color: var(--bad); }
 .head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
 .head h2 { margin: 0; }
@@ -206,7 +205,7 @@ button.ban, button.danger { color: var(--bad); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
 input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
-.row input:not([size]) { flex: 1; min-width: 180px; }
+.row input:not([size]):not([type=file]) { flex: 1; min-width: 180px; }
 
 /* ---------- rule builder ---------- */
 .fields { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; }
@@ -218,6 +217,27 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
 .chips input:checked + span { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 .chips input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 .summary { border-left: 3px solid var(--accent); padding: 6px 10px; margin: 0 0 12px; }
+
+/* ---------- settings ---------- */
+.alert { display: flex; align-items: center; gap: 14px; padding: 14px 18px; margin-bottom: 16px; border: 1px solid var(--warn); border-radius: 12px; background: #f0883e1f; }
+.alert .icon { width: 30px; height: 30px; color: var(--warn); }
+.alert b { display: block; font-size: 15px; }
+.alert span { color: var(--mut); font-size: 13px; }
+.settings { display: flex; flex-wrap: wrap; gap: 16px; }
+.settings > .panel { flex: 1 1 340px; margin: 0; }
+.settings > .wide { flex-basis: 100%; }
+.settings ol { margin: 8px 0; padding-left: 20px; }
+.title { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.title h2 { margin: 0; }
+.chip { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: #8b3cf726; color: var(--accent-text); }
+.panel p.risk { border-left: 3px solid var(--warn); padding-left: 8px; }
+.zone { border-color: #f8514966; }
+.choices { display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0 12px; }
+.choices button { flex: 1 1 170px; display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 12px; }
+.choices span { color: var(--mut); font-size: 12px; }
+.choices button[aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: #8b3cf726; }
+input[type=file] { flex: 1; min-width: 0; border-style: dashed; }
+input[type=file]::file-selector-button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; margin-right: 10px; cursor: pointer; }
 
 /* ---------- narrower screens ---------- */
 @media (max-width: 1180px) {
@@ -260,6 +280,7 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
   table:not(#device-table) td.end { margin-left: auto; justify-content: flex-end; }
   table.plain td:first-child { flex: 1; width: auto; }
   .stat .spark { max-width: 45%; }
+  input[type=file] { flex-basis: 100%; }
   .axis { overflow: visible; }
   .axis text { font-size: 18px; }     /* the chart shrinks to half size here */
 }

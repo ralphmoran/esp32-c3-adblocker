@@ -830,7 +830,13 @@ function drawSettings() {
   fill('update-url', stats.upurl || '');
   fill('update-hours', stats.upiv || 24);
   fill('dns-ip', stats.dns || '');
-  $('dns-source').textContent = stats.dnsSource || '';
+  $('dns-source').textContent = stats.dnsSource ? `In use: ${stats.dns}, ${stats.dnsSource}` : '';
+  // Light up the choice in use.
+  const source = stats.dnsSource || '';
+  document.querySelectorAll('.choices button').forEach(b => b.setAttribute('aria-pressed',
+    b.dataset.dnsMode === 'router' ? source.startsWith('router')
+      : b.dataset.dnsMode ? source === 'built-in'
+      : source === 'custom' && b.dataset.dnsIp === stats.dns));
   $('update-status').textContent = stats.upstat || '—';
 
   // A board that does not know the time takes it from this browser.

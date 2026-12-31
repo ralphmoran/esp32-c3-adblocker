@@ -37,6 +37,7 @@
       <option value=0>until I re-enable</option>
     </select>
     <button id=pause-button>Pause</button>
+    <span class=mut id=rules-now></span>
   </div>
 
   <div class=charts>
@@ -82,6 +83,18 @@
       </div>
       <div class=mut>Past the device limit, the quietest is unlisted but still served.
         A full "busiest moment" means lookups may be dropped and retried.</div>
+    </div>
+
+    <div class=panel>
+      <h2>Health</h2>
+      <div id=reply-gauge></div>
+      <div class=mut>Time the upstream resolver takes to answer, recent average.</div>
+      <ul class=legend>
+        <li>Internet lookups: <b id=health-state></b></li>
+        <li>Unanswered since start: <b id=health-lost></b></li>
+        <li>Last restart: <b id=health-restart></b></li>
+      </ul>
+      <div class=mut>Not answering? Check your router and internet first.</div>
     </div>
   </div>
 

@@ -55,6 +55,7 @@ section.on { display: block; }
 #blockbar.paused { border-left-color: var(--warn); }
 #blockdot { font-size: 20px; }
 #blockstate { flex: 1; font-size: 16px; }
+#rules-now { flex-basis: 100%; margin: 0; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
 .card { padding: 12px 14px; }
 .card .v { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
@@ -77,12 +78,13 @@ section.on { display: block; }
 .chart .dot { fill: var(--series); stroke: var(--panel); stroke-width: 2; }
 .chart .readout { min-height: 18px; }
 
-.gauge { display: block; width: 100%; max-width: 230px; margin: 0 auto; }
-.gauge path { fill: none; stroke-width: 16; }
-.gauge .track { stroke: var(--line); }
-.gauge text { text-anchor: middle; fill: var(--text); }
-.gauge .value { font-size: 30px; font-weight: 650; }
-.gauge .word { font-size: 13px; fill: var(--mut); }
+.gauge { display: block; width: 100%; max-width: 280px; margin: 0 auto; }
+.gauge path { fill: none; stroke-width: 14; }
+.gauge text { fill: var(--mut); font-size: 11px; }
+.gauge .tick { font-size: 9px; text-anchor: middle; }
+.gauge .value { fill: var(--text); font-size: 19px; font-weight: 650; text-anchor: middle; }
+.gauge .needle { stroke: var(--text); stroke-width: 3; stroke-linecap: round; transform-origin: 130px 118px; transition: transform .8s ease-out; }
+.gauge .pivot { fill: var(--text); }
 .good { stroke: var(--ok); } .warm { stroke: #d29922; } .hot { stroke: var(--bad); }
 .pies { display: flex; justify-content: space-around; gap: 12px; margin: 8px 0; }
 .pies figure { margin: 0; text-align: center; font-size: 12px; }

@@ -88,13 +88,28 @@ static int nextPacket(Packet& p) {
   return got - offsetof(Stored, data);
 }
 
+// How the resolver is doing. Written by the DNS task, copied by the web side under the lock.
+struct Health {
+  uint32_t asked, answered;    // lookups sent upstream, and replies to them
+  uint32_t replyMs;            // how long a reply takes, recent average
+  uint32_t waiting, sentAt;    // unanswered right now, and when one was last sent
+  uint32_t unheard, unheardAt; // sent since the last reply, and when the first of those left
+};
+static Health health;
 static void forwardUpstream(int qlen, int qend, const IPAddress& cip, uint16_t cport, const IPAddress& upstream) {
   const uint16_t wid = (uint16_t)esp_random();    // ESP32's EspClass has no random()
   const uint16_t cid = (uint16_t)((buf[0] << 8) | buf[1]);
   pending.add(wid, cid, (uint32_t)cip, cport, buf + 12, qend - 12, millis(), (uint32_t)upstream);
   buf[0] = wid >> 8; buf[1] = wid & 0xFF;
   const int waiting = pending.waiting(millis());
-  if (waiting > peakWaiting) peakWaiting = waiting;
+  {
+    StateGuard g;
+    if (waiting > peakWaiting) peakWaiting = waiting;
+    health.asked++;
+    health.waiting = waiting;
+    health.sentAt = millis();
+    if (!health.unheard++) health.unheardAt = millis();
+  }
   sendUpstream(upstream, qlen);
 }
 static void learnSafeAddress(const PendingQuery& q, int n);
@@ -151,6 +166,14 @@ static void noteFiltered(const PendingQuery& q, int n) {
 static void relayReply(const Packet& p, int n) {
   PendingQuery q;
   if (p.port != UPSTREAM_PORT || !pending.take(buf, n, millis(), (uint32_t)p.from, q)) return;
+  {
+    StateGuard g;
+    const uint32_t took = millis() - q.when;
+    health.replyMs = health.replyMs ? (health.replyMs * 7 + took) / 8 : took;
+    health.answered++;
+    health.unheard = 0;
+    if (health.waiting) health.waiting--;
+  }
   if (!q.ip) { learnSafeAddress(q, n); return; }   // our own lookup: nobody to relay to
   if (q.server == (uint32_t)FAMILY_DNS && isNullAnswer(buf, n, q.questionLen)) noteFiltered(q, n);
   if (n >= MAX_UDP_REPLY) n = truncateReply(buf, q.questionLen);

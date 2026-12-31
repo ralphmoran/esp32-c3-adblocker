@@ -190,14 +190,36 @@ function keepReading(series, value) {
   if (series.length > LIVE_POINTS) series.shift();
 }
 
-// Half-circle gauge. share is 0..1; band is good, warm or hot; word says it too.
-function gauge(id, share, band, value, word) {
-  const fill = Math.min(1, Math.max(0, share)) * Math.PI;
-  const x = (100 - 80 * Math.cos(fill)).toFixed(1), y = (100 - 80 * Math.sin(fill)).toFixed(1);
-  $(id).innerHTML = `<svg class=gauge viewBox="0 0 200 124" role=img aria-label="${value}, ${word}">
-    <path class=track d="M20 100A80 80 0 0 1 180 100" />
-    <path class=${band} d="M20 100A80 80 0 0 1 ${x} ${y}" />
-    <text class=value x=100 y=92>${value}</text><text class=word x=100 y=118>${word}</text></svg>`;
+// An analog dial: named colour segments and a needle. It is built once and then only the
+// needle moves, so it glides. bands: [{to, kind, label}] ascending, starting at min.
+function dial(id, { value, min, max, bands, tick, text }) {
+  const box = $(id);
+  const CX = 130, CY = 118;
+  const angle = v => 180 * Math.min(1, Math.max(0, (v - min) / (max - min)));     // 0 = far left
+  const point = (degreesRound, radius) => {
+    const rad = degreesRound * Math.PI / 180;
+    return [(CX - radius * Math.cos(rad)).toFixed(1), (CY - radius * Math.sin(rad)).toFixed(1)];
+  };
+  const key = bands.map(b => tick(b.to) + b.label).join();
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    let from = min;
+    const segments = bands.map(b => {
+      const a = angle(from), z = angle(b.to), middle = (a + z) / 2;
+      from = b.to;
+      const [x, y] = point(middle, 92);
+      const anchor = middle < 75 ? 'end' : middle > 105 ? 'start' : 'middle';
+      const edge = b.to < max ? `<text class=tick x=${point(z, 55)[0]} y=${point(z, 55)[1]}>${tick(b.to)}</text>` : '';
+      return `<path class=${b.kind} d="M${point(a + .8, 80).join(' ')}A80 80 0 0 1 ${point(z - .8, 80).join(' ')}" />
+        <text x=${x} y=${y} text-anchor=${anchor}>${b.label}</text>${edge}`;
+    }).join('');
+    box.innerHTML = `<svg class=gauge viewBox="0 0 260 148" role=img>${segments}
+      <line class=needle x1=${CX} y1=${CY} x2=${CX - 70} y2=${CY} /><circle class=pivot cx=${CX} cy=${CY} r=5 />
+      <text class=value x=${CX} y=144></text></svg>`;
+  }
+  box.querySelector('.needle').style.transform = `rotate(${angle(value)}deg)`;
+  box.querySelector('.value').textContent = text;
+  box.querySelector('svg').setAttribute('aria-label', text);
 }
 function pie(id, part, whole) {
   const percent = Math.min(100, 100 * part / (whole || 1));
@@ -277,8 +299,12 @@ async function loadGraphs() {
 // ============================== overview ==============================
 function drawMemory() {
   const free = Math.round(stats.heap / 1024), total = Math.round(stats.totalRam / 1024);
-  const [band, word] = free >= 40 ? ['good', 'healthy'] : free >= 20 ? ['warm', 'getting low'] : ['hot', 'low'];
-  gauge('memory-gauge', (total - free) / total, band, free + ' KB', 'free, ' + word);
+  const word = free >= 40 ? 'healthy' : free >= 20 ? 'tight' : 'low';
+  dial('memory-gauge', {
+    value: free, min: 0, max: Math.max(120, free), tick: v => v + ' KB', text: `${free} KB free · ${word}`,
+    bands: [{ to: 20, kind: 'hot', label: 'low' }, { to: 40, kind: 'warm', label: 'tight' },
+      { to: Math.max(120, free), kind: 'good', label: 'healthy' }],
+  });
   $('memory-note').textContent = `${total - free} of ${total} KB in use. Lowest free since restart: ${Math.round(stats.minHeap / 1024)} KB.`;
 }
 // Celsius or Fahrenheit, remembered by this browser. The bands are set in Celsius.
@@ -293,8 +319,11 @@ $('unit-button').onclick = () => {
 
 function drawTemperature() {
   const t = stats.temp;
-  const [band, word] = t < 60 ? ['good', 'normal'] : t < 75 ? ['warm', 'warm'] : ['hot', 'too hot'];
-  gauge('temperature-gauge', t / 100, band, `${degrees(t)} ${degreeUnit()}`, word);
+  const word = t < 60 ? 'normal' : t < 75 ? 'warm' : 'too hot';
+  dial('temperature-gauge', {
+    value: t, min: 0, max: 100, tick: v => degrees(v) + '°', text: `${degrees(t)} ${degreeUnit()} · ${word}`,
+    bands: [{ to: 60, kind: 'good', label: 'normal' }, { to: 75, kind: 'warm', label: 'warm' }, { to: 100, kind: 'hot', label: 'hot' }],
+  });
   $('unit-button').textContent = fahrenheit ? 'Show °C' : 'Show °F';
   $('temperature-note').textContent = `Inside the chip, not the room. Green below ${degrees(60)}, red from ${degrees(75)} ${degreeUnit()}.`;
 }
@@ -317,6 +346,28 @@ function drawLoad() {
   $('peak-waiting').textContent = `${stats.peakWaiting} of ${stats.maxWaiting} waiting`;
 }
 
+function drawHealth() {
+  const h = stats.health;
+  const speed = h.replyMs < 50 ? 'fast' : h.replyMs < 150 ? 'fair' : 'slow';
+  dial('reply-gauge', {
+    value: h.replyMs, min: 0, max: 200, tick: v => v + ' ms',
+    text: h.replyMs ? `${h.replyMs} ms · ${speed}` : 'no answers yet',
+    bands: [{ to: 50, kind: 'good', label: 'fast' }, { to: 150, kind: 'warm', label: 'fair' }, { to: 200, kind: 'hot', label: 'slow' }],
+  });
+  const state = $('health-state');
+  state.textContent = h.down ? 'not answering' : h.asked ? 'answering' : 'none yet';
+  state.className = h.down ? 'b' : h.asked ? 'a' : '';
+  $('health-lost').textContent = h.asked ? `${number(h.lost)} of ${number(h.asked)} (${(100 * h.lost / h.asked).toFixed(1)} %)` : 'none';
+  $('health-restart').textContent = h.restart;
+}
+// What the rules are doing at this moment, in one line.
+function rulesNow() {
+  const running = stats.rules.filter(r => r.on);
+  if (!running.length) return 'No rules running now.';
+  const until = r => r.days && r.start !== r.end ? ' until ' + timeOfDay(r.end) : r.until ? ' until ' + dateText(r.until) : '';
+  const shown = running.slice(0, 2).map(r => `${ruleName(r)} for ${targetName(r)}${until(r)}`);
+  return 'Now: ' + shown.join(' · ') + (running.length > 2 ? ` · ${running.length - 2} more` : '');
+}
 function drawOverview() {
   const on = stats.blocking !== false;
   $('blockstate').dataset.on = on ? '1' : '0';
@@ -337,6 +388,8 @@ function drawOverview() {
   drawMemory();
   drawSignal();
   drawLoad();
+  drawHealth();
+  $('rules-now').textContent = rulesNow();
 
   const cards = [
     ['Blocklist domains', number(stats.domains)],
@@ -503,6 +556,8 @@ function whenText(r) {
   if (r.until) parts.push('until ' + dateText(r.until));
   return parts.join(', ') || 'always';
 }
+// Minutes after midnight as the viewer writes a time.
+const timeOfDay = minutes => new Date(2000, 0, 1, 0, minutes).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 // Whether a rule is running, and if not, when it will next start (in the board's time).
 function ruleState(r) {
   if (r.on) return 'active now';
@@ -516,7 +571,7 @@ function ruleState(r) {
   for (let ahead = 0; ahead <= 7; ahead++) {
     const weekday = (today + ahead) % 7;
     if (!(r.days >> weekday & 1) || (!ahead && start <= hours * 60 + minutes)) continue;
-    const at = new Date(2000, 0, 1, 0, start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const at = timeOfDay(start);
     return 'starts ' + (ahead === 0 ? '' : ahead === 1 ? 'tomorrow ' : DAYS[weekday] + ' ') + at;
   }
   return 'waiting';

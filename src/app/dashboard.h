@@ -156,6 +156,27 @@ static void sampleHistory() {
   history.add(totalBlocked - lastBlocked, totalAllowed > lastAllowed ? totalAllowed - lastAllowed : 0);
   lastBlocked = totalBlocked; lastAllowed = totalAllowed;
 }
+static const char* restartReason() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:  return "power on";
+    case ESP_RST_SW:       return "restart (update or settings)";
+    case ESP_RST_PANIC:    return "crash";
+    case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT: return "froze, then restarted itself";
+    case ESP_RST_BROWNOUT: return "weak power supply";
+    case ESP_RST_USB:      return "USB (flashing or logs)";
+    default:               return "other";
+  }
+}
+static String healthJson() {
+  Health h;
+  { StateGuard g; h = health; }
+  const uint32_t pendingNow = millis() - h.sentAt < PENDING_TIMEOUT_MS ? h.waiting : 0;
+  const uint32_t lost = h.asked > h.answered + pendingNow ? h.asked - h.answered - pendingNow : 0;
+  // Three or more sent, none answered within the time allowed: the resolver is unreachable.
+  const bool down = h.unheard >= 3 && millis() - h.unheardAt > PENDING_TIMEOUT_MS;
+  return String("\"health\":{\"asked\":") + h.asked + ",\"lost\":" + lost + ",\"replyMs\":" + h.replyMs +
+         ",\"down\":" + (down ? "true" : "false") + ",\"restart\":\"" + restartReason() + "\"}";
+}
 static void handleStats() {
   if (!requireLogin()) return;
   learnMacs();
@@ -179,7 +200,7 @@ static void handleStats() {
   String clockPart;
   groups = groupsJson();
   clockPart = clockJson();
-  out.add("]," + clockPart + ",\"groups\":[" + groups + "],\"rules\":[");
+  out.add("]," + healthJson() + "," + clockPart + ",\"groups\":[" + groups + "],\"rules\":[");
   out.array(ruleItem);
   out.add("],\"custom\":[");
   listArray(out, custom);

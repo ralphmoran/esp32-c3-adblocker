@@ -47,16 +47,20 @@ class LockoutTable {
 public:
   bool isLocked(uint32_t ip, uint32_t now) {
     Slot* s = find(ip);
-    if (s ? running(s->until, now) : !spare(now)) return true;   // full of locked clients: fail closed
-    if (!running(allUntil, now) || isTrusted(ip)) return false;
-    if (running(nextTry, now)) return true;
-    nextTry = end(now, TRY_GAP_MS);                              // this caller takes the turn
-    return false;
+    return s ? running(s->until, now) : !spare(now);             // full of locked clients: fail closed
+  }
+
+  // Call once, just before checking a password. False: the brake is on, try again shortly.
+  bool takeTurn(uint32_t ip, uint32_t now) {
+    if (!running(allUntil, now) || isTrusted(ip)) return true;
+    if (running(nextTry, now)) return false;
+    nextTry = end(now, TRY_GAP_MS);
+    return true;
   }
 
   void recordFailure(uint32_t ip, uint32_t now) {
     if (!strikes || now - strikesSince > STRIKE_WINDOW_MS) { strikes = 0; strikesSince = now; }
-    if (++strikes >= MAX_STRIKES) { strikes = 0; allUntil = end(now, LOCK_MS); }
+    if (++strikes >= MAX_STRIKES) { strikes = 0; allUntil = end(now, LOCK_MS); nextTry = 0; }
     Slot* s = find(ip);
     if (!s) {
       s = spare(now);
@@ -65,9 +69,6 @@ public:
     }
     if (++s->fails >= MAX_FAILS) { s->fails = 0; s->until = end(now, LOCK_MS); }
   }
-
-  // For a client that is trusted by other means (a BOOT press), before any failure.
-  void trust(uint32_t ip) { recordSuccess(ip); }
 
   void recordSuccess(uint32_t ip) {
     if (!isTrusted(ip)) { trusted[nextTrusted] = ip; nextTrusted = (nextTrusted + 1) % TRUSTED; }

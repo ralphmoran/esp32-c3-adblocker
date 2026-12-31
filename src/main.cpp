@@ -716,6 +716,7 @@ static Login checkLogin() {
   const uint32_t ip = (uint32_t)web.client().remoteIP();
   if (lockouts.isLocked(ip, millis())) return Login::Locked;
   if (!web.hasHeader("Authorization")) return Login::Denied;   // a browser's first try: not a failure
+  if (!lockouts.takeTurn(ip, millis())) return Login::Locked;  // only real attempts use a turn
   if (isBasicAuth(web.header("Authorization").c_str()) && web.authenticate(ADMIN_USER, adminPassword())) { lockouts.recordSuccess(ip); return Login::Ok; }
   lockouts.recordFailure(ip, millis());
   return Login::Denied;
@@ -1298,6 +1299,7 @@ static void handleWifiSave() {
   if (hasAdminPassword()) {
     const uint32_t ip = (uint32_t)web.client().remoteIP();
     if (lockouts.isLocked(ip, millis())) { sendPortalPage(429, "Too many wrong passwords. Wait 30 seconds."); return; }
+    if (!lockouts.takeTurn(ip, millis())) { sendPortalPage(429, "Busy. Try again in a few seconds."); return; }
     if (!samePassword(admin.c_str(), adminPassword())) { lockouts.recordFailure(ip, millis()); sendPortalPage(403, "Wrong admin password."); return; }
     lockouts.recordSuccess(ip);
   } else {
@@ -1373,7 +1375,6 @@ void setup() {
 
   pinMode(RESET_PIN, INPUT_PULLUP);
   loadAuth();
-  lockouts.trust(OTA_CLIENT);                   // network OTA needs a BOOT press; keep its own count only
 
   if (!connectWiFi()) startConfigPortal();   // portal blocks + reboots on save; returns only when connected
   Serial.printf("WiFi up: %s\n", WiFi.localIP().toString().c_str());

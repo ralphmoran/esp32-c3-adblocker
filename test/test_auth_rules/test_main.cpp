@@ -76,13 +76,14 @@ static void test_many_addresses_slow_strangers_but_shut_nobody_out() {
   t.recordSuccess(100);
   t.recordSuccess(101);
   for (uint32_t i = 0; i < 20; i++) t.recordFailure(1 + i % 9, 1000 + i);
-  TEST_ASSERT_FALSE(t.isLocked(100, 2000));
-  TEST_ASSERT_FALSE(t.isLocked(101, 2000));
-  TEST_ASSERT_FALSE(t.isLocked(50, 2000));       // takes this turn
-  TEST_ASSERT_TRUE(t.isLocked(51, 2500));
-  TEST_ASSERT_FALSE(t.isLocked(51, 4100));       // the next turn
-  TEST_ASSERT_FALSE(t.isLocked(52, 40000));
-  TEST_ASSERT_FALSE(t.isLocked(53, 40001));
+  TEST_ASSERT_TRUE(t.takeTurn(100, 2000));
+  TEST_ASSERT_TRUE(t.takeTurn(101, 2000));
+  for (int i = 0; i < 50; i++) TEST_ASSERT_FALSE(t.isLocked(50, 2000));   // looking costs no turn
+  TEST_ASSERT_TRUE(t.takeTurn(50, 2000));
+  TEST_ASSERT_FALSE(t.takeTurn(51, 2500));
+  TEST_ASSERT_TRUE(t.takeTurn(51, 4100));
+  TEST_ASSERT_TRUE(t.takeTurn(52, 40000));
+  TEST_ASSERT_TRUE(t.takeTurn(53, 40001));
 }
 
 static void test_slow_mistakes_do_not_lock_everyone() {

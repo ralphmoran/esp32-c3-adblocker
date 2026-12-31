@@ -246,7 +246,7 @@ single-app partition table (no firmware OTA). Pick your tradeoff in `partitions.
 
 The whole dashboard, including `/` and `/stats.json`, needs **HTTP Basic Auth**: user
 `admin` and the password chosen at setup. Nothing is compiled into the firmware. Twenty wrong
-passwords in a minute, from anywhere, lock out everyone but the last signed-in device. Five wrong
+passwords in a minute, from anywhere, slow new sign-ins to one every 2 seconds for 30 seconds. Five wrong
 passwords lock that client out for 30 seconds. State-changing endpoints:
 
 - `/ban`, `/addblock`, `/unblock`, `/forgetwifi`

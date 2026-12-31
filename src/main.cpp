@@ -1182,7 +1182,11 @@ static void handleFwUpload() {
 
 // ---------- factory reset: hold BOOT for 5 s while running ----------
 // Not checked at power-on: holding BOOT then puts the chip in download mode.
+#if CONFIG_IDF_TARGET_ESP32C3
+static const int RESET_PIN = 9;     // C3 BOOT button
+#else
 static const int RESET_PIN = 0;     // classic ESP32 BOOT button (GPIO9 is a flash pin there)
+#endif
 static void forgetWiFi() { prefs.begin("wifi", false); prefs.clear(); prefs.end(); }
 // Everything an owner chose. The blocklist and the printed setup code stay.
 static void eraseSettings() {
@@ -1369,6 +1373,7 @@ void setup() {
 
   pinMode(RESET_PIN, INPUT_PULLUP);
   loadAuth();
+  lockouts.trust(OTA_CLIENT);                   // network OTA needs a BOOT press; keep its own count only
 
   if (!connectWiFi()) startConfigPortal();   // portal blocks + reboots on save; returns only when connected
   Serial.printf("WiFi up: %s\n", WiFi.localIP().toString().c_str());

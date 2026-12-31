@@ -40,45 +40,57 @@ inline void makeSetupCode(const uint8_t* random, char* out) {
 
 // Brute-force brake without any delay(): the single loop also serves DNS.
 // Five wrong passwords lock that client out for 30 s. Because an attacker can change
-// address, twenty wrong ones in a minute from anywhere lock out every client except
-// the one that last signed in. All times are millis().
+// address, twenty wrong ones in a minute from anywhere slow every client that has not
+// signed in to one try each 2 s between them: guessing crawls, but nobody is shut out.
+// All times are millis().
 class LockoutTable {
 public:
   bool isLocked(uint32_t ip, uint32_t now) {
-    if (running(allUntil, now) && ip != trusted) return true;
     Slot* s = find(ip);
-    if (s) return running(s->until, now);
-    return !spare(now);          // table full of locked clients: fail closed
+    if (s ? running(s->until, now) : !spare(now)) return true;   // full of locked clients: fail closed
+    if (!running(allUntil, now) || isTrusted(ip)) return false;
+    if (running(nextTry, now)) return true;
+    nextTry = end(now, TRY_GAP_MS);                              // this caller takes the turn
+    return false;
   }
 
   void recordFailure(uint32_t ip, uint32_t now) {
     if (!strikes || now - strikesSince > STRIKE_WINDOW_MS) { strikes = 0; strikesSince = now; }
-    if (++strikes >= MAX_STRIKES) { strikes = 0; allUntil = lockEnd(now); }
+    if (++strikes >= MAX_STRIKES) { strikes = 0; allUntil = end(now, LOCK_MS); }
     Slot* s = find(ip);
     if (!s) {
       s = spare(now);
       if (!s) return;
       *s = Slot{ip, 0, 0};
     }
-    if (++s->fails >= MAX_FAILS) { s->fails = 0; s->until = lockEnd(now); }
+    if (++s->fails >= MAX_FAILS) { s->fails = 0; s->until = end(now, LOCK_MS); }
   }
 
+  // For a client that is trusted by other means (a BOOT press), before any failure.
+  void trust(uint32_t ip) { recordSuccess(ip); }
+
   void recordSuccess(uint32_t ip) {
-    trusted = ip;
+    if (!isTrusted(ip)) { trusted[nextTrusted] = ip; nextTrusted = (nextTrusted + 1) % TRUSTED; }
     Slot* s = find(ip); if (s) *s = Slot{0, 0, 0};
   }
 
 private:
   static const int SLOTS = 8;
   static const uint8_t MAX_FAILS = 5, MAX_STRIKES = 20;
-  static const uint32_t LOCK_MS = 30000, STRIKE_WINDOW_MS = 60000;
+  static const uint32_t LOCK_MS = 30000, STRIKE_WINDOW_MS = 60000, TRY_GAP_MS = 2000;
+  static const int TRUSTED = 4;          // the last clients that signed in
   struct Slot { uint32_t ip; uint32_t until; uint8_t fails; };   // until 0 = not locked
   Slot slots[SLOTS] = {};
   int next = 0;
-  uint32_t trusted = 0, strikesSince = 0, allUntil = 0;
+  uint32_t trusted[TRUSTED] = {}, strikesSince = 0, allUntil = 0, nextTry = 0;
+  int nextTrusted = 0;
   uint8_t strikes = 0;
 
-  static uint32_t lockEnd(uint32_t now) { const uint32_t end = now + LOCK_MS; return end ? end : 1; }
+  bool isTrusted(uint32_t ip) const {
+    for (uint32_t t : trusted) if (t && t == ip) return true;
+    return false;
+  }
+  static uint32_t end(uint32_t now, uint32_t length) { const uint32_t at = now + length; return at ? at : 1; }
   // Forgets an ended lock, so it cannot come back when millis() wraps around.
   static bool running(uint32_t& until, uint32_t now) {
     if (until && (int32_t)(until - now) <= 0) until = 0;

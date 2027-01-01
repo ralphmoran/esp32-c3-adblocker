@@ -13,11 +13,13 @@ const sample = {
     groups: [{ id: 1, name: 'Kids', filter: 1 }],
     rules: [{ id: 1, a: 0, g: 1, mac: '', d: '', days: 62, start: 480, end: 1080, from: 0, until: 0, on: true },
       { id: 2, a: 1, g: 1, mac: '', d: '*googlevideo*', days: 0, start: 0, end: 0, from: 0, until: 0, on: true },
-      { id: 3, a: 1, g: 0, mac: '02:00:00:00:00:01', d: 'rr3---sn*', days: 0, start: 0, end: 0, from: 0, until: 0, on: true }],
+      { id: 3, a: 1, g: 0, mac: '02:00:00:00:00:01', d: 'rr3---sn*', days: 0, start: 0, end: 0, from: 0, until: 0, on: true },
+      { id: 4, a: 1, g: 0, mac: '02:00:00:00:00:01', d: 'gstatic.com', days: 0, start: 0, end: 0, from: 0, until: 0, on: true }],
     custom: ['ads.example.com', 'rr*---sn*'], allow: ['school.example'],
     recent: [{ d: 'tracker.example.net', ip: '192.168.1.20', b: 1, w: 7, n: 3, ago: 12 }, { d: 'ads.example.com', ip: '192.168.1.21', b: 1, w: 8, n: 1, ago: 50 }],
   },
-  '/queries.json': [{ d: 'video.example.com', ip: '192.168.1.20', b: 0, w: 4, n: 2, ago: 40 }, { d: 'adult.example', ip: '192.168.1.20', b: 1, w: 6, n: 1, ago: 5 },
+  '/queries.json': [{ d: 'fonts.gstatic.com', ip: '192.168.1.20', b: 0, w: 0, n: 2, ago: 30 },
+    { d: 'video.example.com', ip: '192.168.1.20', b: 0, w: 4, n: 2, ago: 40 }, { d: 'adult.example', ip: '192.168.1.20', b: 1, w: 6, n: 1, ago: 5 },
     { d: 'ads.example.com', ip: '192.168.1.20', b: 0, w: 0, n: 1, ago: 90 },
     ...[['tracker.example.net', 42], ['metrics.example.com', 27], ['telemetry.example.net', 18], ['ads.doubleclick.example', 11], ['pixel.example.org', 9], ['beacon.example.org', 8], ['stats.example.net', 7], ['track.example.org', 6], ['promo.example.com', 5], ['log.example.net', 4], ['click.example.org', 3]]
       .map(([d, n]) => ({ d, ip: '192.168.1.21', b: 1, w: 7, n, ago: 200 }))],
@@ -34,5 +36,6 @@ const sample = {
 };
 window.fetch = async url => {
   const body = sample[url.split('?')[0]];
-  return { ok: true, json: async () => body, text: async () => url.startsWith('/listed') ? '1' : 'ok' };
+  const listed = /tracker|metrics|telemetry|doubleclick|pixel|beacon/.test(url) ? '1' : '0';
+  return { ok: true, json: async () => body, text: async () => url.startsWith('/listed') ? listed : 'ok' };
 };

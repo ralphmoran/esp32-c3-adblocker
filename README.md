@@ -183,6 +183,9 @@ dig @<c3-ip> github.com        # -> real IP  (forwarded)
 - *Rules*: add a group. *Devices*: pick each device's group (one per device).
 - *Rules*: ban, block or allow, for a device, a group or everyone.
 - *Why is this blocked?* names the list or rule deciding a domain.
+- Part of a name works: `static` finds recently seen `gstatic.com`.
+- Unseen names need the whole domain: the blocklist stores hashes.
+- Matches show five per page.
 - *Block an app*: TikTok, YouTube, Roblox and others, best effort.
 - *+30 min* lifts a device's bans; blocks stay. A restart ends it.
 - New devices raise a notice until you choose *I know them*.

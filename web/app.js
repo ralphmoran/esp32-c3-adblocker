@@ -131,20 +131,21 @@ function showRows(id, allRows, emptyText) {
     for (const row of body.rows) [...row.cells].forEach((cell, i) => cell.dataset.label = names[i] || '');
   }
 
-  let bar = $(id + '-pager');
+  drawPager(table, rows.length, page, last, step => { pages[id] += step; load(); });
+}
+// Prev, the position and Next, under whatever `above` is; nothing when there is nothing to page.
+function drawPager(above, count, page, last, turn) {
+  let bar = $(above.id + '-pager');
   if (!bar) {
     bar = document.createElement('div');
-    bar.id = id + '-pager';
+    bar.id = above.id + '-pager';
     bar.className = 'pager';
-    table.after(bar);
-    bar.onclick = e => {
-      const step = Number(e.target.dataset.step);
-      if (step) { pages[id] += step; load(); }
-    };
+    above.after(bar);
   }
-  const html = !rows.length ? '' :
+  bar.onclick = e => { const step = Number(e.target.dataset.step); if (step) turn(step); };
+  const html = !count ? '' :
     `<button data-step=-1 ${page ? '' : 'disabled'}>Prev</button>
-     <span class=mut>${page + 1} / ${last + 1} (${rows.length})</span>
+     <span class=mut>${page + 1} / ${last + 1} (${count})</span>
      <button data-step=1 ${page < last ? '' : 'disabled'}>Next</button>`;
   if (bar.dataset.html !== html) { bar.dataset.html = html; bar.innerHTML = html; }
 }
@@ -787,33 +788,73 @@ $('app-unblock').onclick = e => {
     : domains.filter(d => stats.custom.includes(d)).map(d => '/unblock?d=' + d), e.target);
 };
 
-// Why a name is or is not answered, in the order the board decides. No device: only what is everyone's.
+// One line of an answer: what happens, to whom, and what decides it.
+const TONES = { Refused: 'act-0', Blocked: 'act-1', Allowed: 'act-2', 'Not blocked': '' };
+const verdict = (state, who, why) => ({ state, who, why });
+const ruleVerdict = r => verdict(r.a === BLOCK ? 'Blocked' : 'Allowed', targetName(r), `rule ${r.d}${r.on ? '' : ', not active now'}`);
+// Why a name is or is not answered, in the order the board decides. No device: what everyone gets.
 function explain(domain, who, listed) {
   const target = who ? targetOf(who) : null;
   const device = !target ? {} : target.g ? { group: target.g } : stats.clients.find(c => c.mac === target.mac) || target;
   const rules = stats.rules.filter(r => r.on && appliesTo(r, device));
-  const banRule = !device.bonus && (device.banned || rules.some(r => r.a === BAN));
-  if (banRule) return 'Refused: this device is banned, so every name is.';
+  if (!device.bonus && (device.banned || rules.some(r => r.a === BAN))) return verdict('Refused', 'This device', 'banned: every name is');
   const rule = action => rules.find(r => r.a === action && covers(r.d, domain));
-  const blocked = rule(BLOCK), allowed = rule(ALLOW);
-  if (blocked) return `Blocked by a rule: ${blocked.d}, for ${targetName(blocked)}.`;
-  if (allowed) return `Allowed by a rule: ${allowed.d}, for ${targetName(allowed)}.`;
-  if (stats.blocking === false) return 'Allowed: blocking is paused.';
+  const decided = rule(BLOCK) || rule(ALLOW);
+  if (decided) return ruleVerdict(decided);
+  if (stats.blocking === false) return verdict('Not blocked', 'Everyone', 'blocking is paused');
   const own = stats.allow.find(d => covers(d, domain)), mine = stats.custom.find(d => covers(d, domain));
-  if (own) return `Allowed: your allow list has ${own}.`;
-  if (mine) return `Blocked: your block list has ${mine}.`;
-  return listed ? 'Blocked: it is in the downloaded blocklist.' : 'Allowed: nothing blocks it.';
+  if (own) return verdict('Allowed', 'Everyone', `your allow list: ${own}`);
+  if (mine) return verdict('Blocked', 'Everyone', `your block list: ${mine}`);
+  return listed ? verdict('Blocked', 'Everyone', 'downloaded blocklist') : verdict('Not blocked', 'Everyone', 'nothing blocks it');
+}
+// A name with its verdicts. With no device picked, every device's or group's own rule comes first.
+function whyItem(domain, part, who, listed) {
+  const own = who ? [] : stats.rules.filter(r => r.a !== BAN && r.g !== EVERYONE && covers(r.d, domain)).map(ruleVerdict);
+  const lines = [...own, explain(domain, who, listed)].map(v =>
+    `<div class=why-line><span class="badge ${TONES[v.state]}">${v.state}</span><b>${esc(v.who)}</b><span class=mut>${esc(v.why)}</span></div>`);
+  const name = domain.split(part).map(esc).join(`<mark>${esc(part)}</mark>`);
+  return `<li><div class=why-name>${name}</div>${lines.join('')}</li>`;
+}
+
+// The blocklist holds only hashes, so part of a name is looked for among names the board knows as text:
+// what devices asked for lately, and the domains on the lists and rules.
+async function namesWith(part) {
+  const lookups = await (await fetch('/queries.json')).json();
+  const known = [...lookups.map(q => q.d), ...stats.custom, ...stats.allow, ...stats.rules.map(r => r.d)];
+  const found = [...new Set(known)].filter(d => d && !isPattern(d) && d.includes(part) && d !== part).sort();
+  return part.includes('.') ? [part, ...found] : found;            // a whole name is checked even if unseen
+}
+const WHY_PAGE = 5;
+let why = null;                       // the last search: {part, who, names}
+// Only the page shown is asked about, so a wide search costs the board no more than a narrow one.
+async function drawWhy() {
+  const { part, who, names } = why;
+  const last = Math.max(0, Math.ceil(names.length / WHY_PAGE) - 1);
+  const page = pages.why = Math.min(pages.why || 0, last);
+  const items = [];
+  for (const name of names.slice(page * WHY_PAGE, (page + 1) * WHY_PAGE)) {      // one at a time: the board is small
+    const response = await fetch('/listed?d=' + query(name), { headers: HEADERS });
+    if (response.ok) items.push(whyItem(name, part, who, await response.text() === '1'));
+  }
+  const group = stats.groups.find(g => 'g=' + g.id === who || stats.clients.some(c => 'mac=' + c.mac === who && c.group === g.id));
+  const note = !items.length ? `No name seen lately contains "${part}". Type the whole domain.`
+    : group && group.filter & FAMILY ? 'The family filter may still refuse these.' : '';
+  $('why-answer').innerHTML = (items.length ? `<ul class=why-list>${items.join('')}</ul>` : '') +
+    (note ? `<div class=mut>${esc(note)}</div>` : '');
+  drawPager($('why-answer'), items.length && names.length, page, last,
+    step => busy([...$('why-answer-pager').querySelectorAll('button'), $('why-check')], () => {
+      pages.why += step;
+      delete $('why-answer-pager').dataset.html;                    // redraw, which re-enables the buttons
+      return drawWhy();
+    }));
 }
 $('why-check').onclick = async e => {
-  const domain = $('why-domain').value.trim().toLowerCase().replace(/^[a-z]+:\/\//, '').split('/')[0].replace(/^www\./, '');
-  if (!domain) return;
+  const part = $('why-domain').value.trim().toLowerCase().replace(/^[a-z]+:\/\//, '').split('/')[0].replace(/^www\./, '');
+  if (!part) return;
   await busy([e.target], async () => {
-    const response = await fetch('/listed?d=' + query(domain), { headers: HEADERS });
-    const who = $('why-who').value, group = stats.groups.find(g => 'g=' + g.id === who ||
-      stats.clients.some(c => 'mac=' + c.mac === who && c.group === g.id));
-    $('why-answer').textContent = !response.ok ? 'Enter a domain such as example.com.'
-      : explain(domain, who, await response.text() === '1') +
-        (group && group.filter & FAMILY ? ' The family filter may still refuse it.' : '');
+    why = { part, who: $('why-who').value, names: await namesWith(part) };
+    pages.why = 0;
+    await drawWhy();
   });
 };
 

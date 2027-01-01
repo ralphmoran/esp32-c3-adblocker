@@ -315,3 +315,12 @@ input[type=file]::file-selector-button { font: inherit; color: var(--text); back
   .axis { overflow: visible; }
   .axis text { font-size: 18px; }     /* the chart shrinks to half size here */
 }
+.charts.tools { align-items: flex-start; }      /* a long answer does not stretch its neighbour */
+#why-answer { margin-top: 12px; overflow-wrap: anywhere; }
+.why-list { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.why-list li { background: var(--soft); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.why-name { font-weight: 600; margin-bottom: 4px; }
+.why-name mark { background: #8b3cf740; color: inherit; border-radius: 3px; }
+.why-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 3px 0; font-size: 13px; }
+.why-line .badge { min-width: 84px; text-align: center; background-color: var(--panel); }
+.why-line .badge.act-0 { background: #f8514926; } .why-line .badge.act-1 { background: #f0883e26; } .why-line .badge.act-2 { background: #3fb95026; }

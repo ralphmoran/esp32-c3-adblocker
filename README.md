@@ -98,9 +98,9 @@ power it retries once at 8.5 dBm. To pin a power level, build with e.g.
 |---|---|
 | Dashboard | Trends, health and board gauges, top devices, recent and top blocked, history, schedule |
 | Devices | Devices and their group, 24-hour activity columns, each device's lookups |
-| Domains | Allow or block for everyone, a group or a device; `*` patterns |
+| Domains | Why-blocked check, app blocks, your lists, `*` patterns |
 | Rules | Schedules with quick starts, groups, group filters |
-| Settings | Time zone; advanced: lists, upstream DNS, firmware, WiFi |
+| Settings | Time zone; advanced: lists, upstream DNS, backup, firmware, WiFi |
 
 - Temperature, memory and reply time are needle dials; the current band glows.
 - With no history yet, graphs show zero and `0% last hour`.
@@ -181,7 +181,15 @@ dig @<c3-ip> github.com        # -> real IP  (forwarded)
 <summary><b>Groups and rules</b></summary>
 
 - *Rules*: add a group. *Devices*: pick each device's group (one per device).
-- *Rules*: ban, block or allow, for a device or a group.
+- *Rules*: ban, block or allow, for a device, a group or everyone.
+- *Why is this blocked?* names the list or rule deciding a domain.
+- *Block an app*: TikTok, YouTube, Roblox and others, best effort.
+- *+30 min* lifts a device's bans; blocks stay. A restart ends it.
+- New devices raise a notice until you choose *I know them*.
+- *Settings → Backup* saves lists, rules and names; restore reboots.
+- A backup holds names and MAC addresses; keep it private.
+- WiFi, passwords, update address and resolver are not backed up.
+- Running rules list first; *Groups* holds their filters too.
 - When: always, for a while, weekly hours, or between dates.
 - A ban beats a block, which beats an allow.
 - Rules override both domain lists and stay on while blocking is paused.
@@ -330,7 +338,8 @@ The whole dashboard, including `/` and `/stats.json`, needs **HTTP Basic Auth**:
 passwords in a minute, from anywhere, slow new sign-ins to one every 2 seconds for 30 seconds. Five wrong
 passwords lock that client out for 30 seconds. State-changing endpoints:
 
-- `/ban`, `/addblock`, `/unblock`, `/clear`, `/forgetwifi`
+- `/ban`, `/bonus`, `/known`, `/addblock`, `/unblock`, `/clear`, `/forgetwifi`
+- `/backup`, `/restore`, `/listed` (is a name in the blocklist)
 - `/upload`, `/update` (blocklist and firmware OTA)
 - `/setupdate`, `/fetchnow`
 - `/allow`, `/unallow`, `/name`, `/pause`, `/resume`, `/setdns`
@@ -447,6 +456,9 @@ Know these before relying on it.
 - **iPhones:** Connectivity Assist loads blocked pages over cellular. Turn it off.
 - **Unblocking** can take a minute, because devices cache blocked answers.
 - **Patterns** can break sites: `*googlevideo*` stops YouTube videos.
+- **App blocks** use known names only; apps change and may slip through.
+- **Private WiFi addresses** can make a known phone show as new.
+- **Backups** restore only onto firmware with the same settings layout.
 - **`0.0.0.0` on a computer** may show your own local web server.
 - **Work VPNs** send some domains to their own DNS, skipping the board.
 - **A large list** can't be updated over WiFi; use `pio run -t uploadfs`.

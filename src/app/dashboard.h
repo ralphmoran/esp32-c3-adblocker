@@ -78,6 +78,8 @@ static String clientJson(const Dev& c) {
   const int n = nameIndex(c.mac);
   return "{\"ip\":\"" + IPAddress(c.ip).toString() + "\",\"name\":\"" + (n >= 0 ? jesc(names[n].name) : String()) +
       "\",\"mac\":\"" + macStr(c.mac) + "\",\"blocked\":" + c.blocked + ",\"allowed\":" + c.allowed +
+      ",\"bonus\":" + bonusTime.left(c.mac, uptimeSeconds()) +
+      ",\"new\":" + (macKnown(c.mac) && n < 0 && !policy.groupOf(c.mac) && !known.has(c.mac) ? "true" : "false") +
       ",\"banned\":" + (banned.has(c.mac, c.ip) ? "true" : "false") + ",\"group\":" + policy.groupOf(c.mac) + ",\"ruled\":" + (policy.banned(c.mac, clockNow()) ? "true" : "false") + "}";
 }
 static String groupsJson() {                   // at most GROUP_MAX short entries
@@ -91,7 +93,7 @@ static bool ruleItem(int i, String& s) {
   const Rule& r = policy.ruleAt(i);
   const Schedule& w = r.when;
   s = String("{\"id\":") + r.id + ",\"a\":" + (int)r.action + ",\"g\":" + r.group + ",\"mac\":\"" + (r.group ? String() : macStr(r.mac)) +
-      "\",\"d\":\"" + r.domain + "\",\"days\":" + w.days + ",\"start\":" + w.start + ",\"end\":" + w.end +
+      "\",\"d\":\"" + jesc(r.domain) + "\",\"days\":" + w.days + ",\"start\":" + w.start + ",\"end\":" + w.end +
       ",\"from\":" + w.from + ",\"until\":" + w.until +
       ",\"on\":" + (w.covers(clockNow(), r.action != Action::Allow) ? "true" : "false") + "}";
   return true;

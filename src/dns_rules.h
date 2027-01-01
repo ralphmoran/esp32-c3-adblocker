@@ -74,6 +74,48 @@ private:
   int used = 0;
 };
 
+// Devices already seen and accepted, by MAC. When full, the oldest is forgotten.
+template <int N>
+struct MacSet {
+  uint8_t mac[N][6] = {};
+  int n = 0;
+  bool has(const uint8_t* m) const {
+    for (int i = 0; i < n; i++) if (!memcmp(mac[i], m, 6)) return true;
+    return false;
+  }
+  void add(const uint8_t* m) {
+    if (!macKnown(m) || has(m)) return;
+    if (n == N) { memmove(mac[0], mac[1], 6 * (N - 1)); n--; }
+    memcpy(mac[n++], m, 6);
+  }
+};
+
+// Devices whose bans are lifted for a while. RAM only: a restart brings the bans back.
+template <int N>
+class BonusList {
+public:
+  // 0 seconds ends it. False: unknown device, or every place is in use.
+  bool grant(const uint8_t* mac, uint32_t now, uint32_t seconds) {
+    int slot = -1;
+    for (int i = 0; i < N; i++) {
+      if (!memcmp(item[i].mac, mac, 6)) { slot = i; break; }
+      if (slot < 0 && item[i].until <= now) slot = i;
+    }
+    if (!macKnown(mac) || slot < 0) return false;
+    memcpy(item[slot].mac, mac, 6);
+    item[slot].until = now + seconds;
+    return true;
+  }
+  uint32_t left(const uint8_t* mac, uint32_t now) const {
+    for (int i = 0; i < N; i++)
+      if (item[i].until > now && !memcmp(item[i].mac, mac, 6)) return item[i].until - now;
+    return 0;
+  }
+
+private:
+  struct Item { uint8_t mac[6]; uint32_t until; } item[N] = {};
+};
+
 // The last reply times. Their middle value ignores the odd slow lookup, which an average does not.
 struct ReplyTimes {
   static const int N = 15;

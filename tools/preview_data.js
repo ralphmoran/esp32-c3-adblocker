@@ -7,7 +7,7 @@ const sample = {
     clock: 'Tue 09:15', clockSet: true, tz: 'PST8PDT,M3.2.0,M11.1.0',
     clients: [
       { ip: '192.168.1.20', name: 'Kid iPad', mac: '02:00:00:00:00:01', blocked: 320, allowed: 900, banned: false, group: 1, ruled: true },
-      { ip: '192.168.1.21', name: '', mac: '02:00:00:00:00:02', blocked: 90, allowed: 700, banned: false, group: 0, ruled: false },
+      { ip: '192.168.1.21', name: '', mac: '02:00:00:00:00:02', blocked: 90, allowed: 700, banned: false, group: 0, ruled: false, new: true },
       { ip: '192.168.1.22', name: '', mac: '00:00:00:00:00:00', blocked: 0, allowed: 0, banned: true, group: 0, ruled: false },
     ],
     groups: [{ id: 1, name: 'Kids', filter: 1 }],
@@ -34,5 +34,5 @@ const sample = {
 };
 window.fetch = async url => {
   const body = sample[url.split('?')[0]];
-  return { ok: true, json: async () => body, text: async () => 'ok' };
+  return { ok: true, json: async () => body, text: async () => url.startsWith('/listed') ? '1' : 'ok' };
 };

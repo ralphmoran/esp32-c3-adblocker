@@ -16,6 +16,11 @@ static void registerRoutes() {
   web.on("/activity.json", handleActivity);
   web.on("/ban", handleBan);
   web.on("/clear", handleClear);
+  web.on("/bonus", handleBonus);
+  web.on("/known", handleKnown);
+  web.on("/listed", handleListed);
+  web.on("/backup", handleBackup);
+  web.on("/restore", HTTP_POST, handleRestoreDone, handleRestoreUpload);   // auth inside, like /upload
   web.on("/group", handleGroup);
   web.on("/filter", handleFilter);
   web.on("/assign", handleAssign);

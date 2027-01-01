@@ -109,6 +109,26 @@ void test_one_slow_reply_does_not_move_the_reply_time(void) {
   TEST_ASSERT_EQUAL_UINT32(200, times.median());
 }
 
+static void test_bonus_time_ends() {
+  BonusList<1> bonus;
+  const uint8_t a[6] = {2, 0, 0, 0, 0, 1}, b[6] = {2, 0, 0, 0, 0, 2}, none[6] = {};
+  TEST_ASSERT_FALSE(bonus.grant(none, 100, 60));
+  TEST_ASSERT_TRUE(bonus.grant(a, 100, 60));
+  TEST_ASSERT_EQUAL(30, bonus.left(a, 130));
+  TEST_ASSERT_FALSE(bonus.grant(b, 130, 60));       // the one place is taken
+  TEST_ASSERT_TRUE(bonus.grant(a, 130, 0));
+  TEST_ASSERT_EQUAL(0, bonus.left(a, 130));
+  TEST_ASSERT_TRUE(bonus.grant(b, 130, 60));
+}
+static void test_known_devices_forget_the_oldest() {
+  MacSet<2> known;
+  const uint8_t a[6] = {2, 0, 0, 0, 0, 1}, b[6] = {2, 0, 0, 0, 0, 2}, c[6] = {2, 0, 0, 0, 0, 3};
+  known.add(a); known.add(a); known.add(b);
+  TEST_ASSERT_EQUAL(2, known.n);
+  known.add(c);
+  TEST_ASSERT_FALSE(known.has(a));
+  TEST_ASSERT_TRUE(known.has(b) && known.has(c));
+}
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_reply_returns_to_its_client);
@@ -121,5 +141,7 @@ int main(int, char**) {
   RUN_TEST(test_ban_follows_the_device_not_the_address);
   RUN_TEST(test_ban_without_mac_and_full_list);
   RUN_TEST(test_one_slow_reply_does_not_move_the_reply_time);
+  RUN_TEST(test_bonus_time_ends);
+  RUN_TEST(test_known_devices_forget_the_oldest);
   return UNITY_END();
 }

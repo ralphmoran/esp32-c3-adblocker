@@ -117,6 +117,17 @@ static void saveBanned() {                     // web side only, the single writ
   });
 }
 
+// ---------- devices already seen ----------
+static void loadKnown() {
+  File f = LittleFS.open("/known.bin", "r"); if (!f) return;
+  uint8_t mac[6];
+  while (f.read(mac, 6) == 6) known.add(mac);
+  f.close();
+}
+static bool saveKnown() {                      // web side only
+  return replaceFile("/known.bin", [](File& f) { return writeBytes(f, known.mac, 6 * known.n); });
+}
+
 // ---------- groups and rules ----------
 static const char* POLICY_PATH = "/policy.bin";
 static void loadPolicy() {                     // a file of another size is from another build

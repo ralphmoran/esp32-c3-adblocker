@@ -186,6 +186,21 @@ static void test_pattern_rules_and_clearing() {
   policy.removeAll(Action::Block);
   TEST_ASSERT_EQUAL(2, policy.ruleCount());
 }
+static void test_rules_for_everyone_and_lifted_bans() {
+  static Policy<4> policy;
+  const uint8_t unknown[6] = {};
+  const uint8_t mac[6] = {2, 0, 0, 0, 0, 1};
+  const Clock now = {};
+  const Schedule always = {};
+  TEST_ASSERT_TRUE(policy.addRule(Action::Block, EVERYONE, unknown, "video.example", always));
+  TEST_ASSERT_TRUE(policy.judge(mac, "a.video.example", now) == Verdict::Blocked);
+  TEST_ASSERT_TRUE(policy.judge(unknown, "video.example", now) == Verdict::Blocked);
+  TEST_ASSERT_TRUE(policy.addRule(Action::Ban, EVERYONE, unknown, "", always));
+  TEST_ASSERT_TRUE(policy.judge(mac, "other.example", now) == Verdict::Banned);
+  TEST_ASSERT_TRUE(policy.judge(mac, "other.example", now, true) == Verdict::None);     // bonus time
+  TEST_ASSERT_TRUE(policy.judge(mac, "video.example", now, true) == Verdict::Blocked);  // blocks stay
+  TEST_ASSERT_TRUE(policy.valid());
+}
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_groups_are_created_reused_and_limited);
@@ -200,5 +215,6 @@ int main() {
   RUN_TEST(test_wildcard_entries);
   RUN_TEST(test_pattern_set);
   RUN_TEST(test_pattern_rules_and_clearing);
+  RUN_TEST(test_rules_for_everyone_and_lifted_bans);
   return UNITY_END();
 }

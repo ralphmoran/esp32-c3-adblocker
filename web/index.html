@@ -59,6 +59,11 @@
 <main>
 <div class=panel id=offline>Cannot reach the board. Retrying&hellip;</div>
 <div class=mut id=no-match hidden>Nothing on this page matches.</div>
+<div class=alert id=new-devices hidden>
+  <div class=grow><b id=new-count></b><span id=new-names></span></div>
+  <a class=btn href=#devices>See devices</a>
+  <button id=known-button>I know them</button>
+</div>
 
 
 <!-- ============================ OVERVIEW ============================ -->
@@ -238,6 +243,27 @@
 <!-- ============================ DOMAINS ============================= -->
 <section id=t-domains>
   <div class=panel>
+    <h2>Why is this blocked?</h2>
+    <div class=row>
+      <input id=why-domain placeholder="video.example.com" aria-label="Domain to check">
+      <select id=why-who aria-label="Check for"></select>
+      <button class=go id=why-check>Check</button>
+    </div>
+    <div class=summary id=why-answer aria-live=polite>Type a name to see which list or rule decides it.</div>
+  </div>
+
+  <div class=panel>
+    <h2>Block an app</h2>
+    <div class=mut>Blocks the names a service is known to use. Apps change; some may slip through.</div>
+    <div class=row>
+      <select id=app-name aria-label=App></select>
+      <select id=app-who aria-label="Block app for"></select>
+      <button class=go id=app-block>Block app</button>
+      <button id=app-unblock>Unblock app</button>
+    </div>
+  </div>
+
+  <div class=panel>
     <h2>Allowed</h2>
     <div class=mut>Never blocked, subdomains included. <code>*</code> matches anything: <code>*school*</code></div>
     <div class=row>
@@ -284,7 +310,8 @@
         </select>
       </label>
       <label id=rule-domain-field hidden>Which domain
-        <input id=rule-domain placeholder="video.example.com">
+        <input id=rule-domain list=seen-domains placeholder="video.example.com or *video*">
+        <datalist id=seen-domains></datalist>
       </label>
       <label>2. Who
         <select id=rule-target></select>
@@ -320,7 +347,7 @@
   </div>
 
   <div class=panel>
-    <h2>Your rules</h2>
+    <div class=head><h2>Your rules</h2><span class=mut id=rules-count></span></div>
     <div class=tw><table id=rule-table>
       <thead><tr><th>Rule</th><th>Who</th><th>When</th><th>Now</th><th></th></tr></thead>
       <tbody></tbody>
@@ -329,22 +356,17 @@
 
   <div class=panel>
     <h2>Groups</h2>
-    <div class=mut>Add groups here, then pick each device's group on the Devices page.</div>
+    <div class=mut>Add a group, then pick each device's group on the Devices page.</div>
     <div class=row>
       <input id=group-name maxlength=24 placeholder="Kids" aria-label="New group name">
       <button class=go id=add-group>Add group</button>
     </div>
-    <div class=tw><table id=group-table class=plain><tbody></tbody></table></div>
-  </div>
-
-  <div class=panel>
-    <h2>Group filters</h2>
-    <div class=mut>Safe search covers Google, YouTube, Bing and DuckDuckGo. The family filter blocks adult
-      sites using Cloudflare 1.1.1.3, which then sees that group's lookups. An Allow rule overrides it.</div>
-    <div class=tw><table id=filter-table>
-      <thead><tr><th>Group</th><th>Safe search</th><th>Family filter</th></tr></thead>
+    <div class=tw><table id=group-table>
+      <thead><tr><th>Group</th><th>Devices</th><th>Safe search</th><th>Family filter</th><th></th></tr></thead>
       <tbody></tbody>
     </table></div>
+    <div class=mut>Safe search covers Google, YouTube, Bing and DuckDuckGo. The family filter blocks adult
+      sites using Cloudflare 1.1.1.3, which then sees that group's lookups. An Allow rule overrides it.</div>
   </div>
 </section>
 
@@ -408,6 +430,17 @@
         <button class=go id=save-update>Save</button>
         <button id=fetch-now>Fetch now</button>
       </div>
+    </div>
+
+    <div class=panel>
+      <div class=title><span class=chip><svg class=icon><use href="#i-chip" /></svg></span><h2>Backup</h2></div>
+      <div class=mut>Lists, rules, groups, names, bans and time zone. Not WiFi or passwords.</div>
+      <p><a class=btn href=/backup download>Download backup</a></p>
+      <form id=restore-form class=row>
+        <input type=file id=restore-file accept=.bin aria-label="Backup file">
+        <button>Restore</button>
+        <span id=restore-message class=mut></span>
+      </form>
     </div>
 
     <div class=panel>

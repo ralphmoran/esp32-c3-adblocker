@@ -66,17 +66,20 @@ async function busy(controls, work) {
 // Every change goes through here. Tables redraw while a request runs, which
 // would re-enable their buttons, so a URL still in flight is also refused.
 const inFlight = new Set();
-async function act(url, button) {
-  if (inFlight.has(url)) return;
-  inFlight.add(url);
+async function act(urls, button) {
+  const all = [].concat(urls), key = all.join();
+  if (!all.length || inFlight.has(key)) return;
+  inFlight.add(key);
   await busy([button], async () => {
     try {
-      const response = await fetch(url, { headers: HEADERS });
-      if (!response.ok) alert('✗ ' + await response.text());
+      for (const url of all) {                        // one at a time: the board is small
+        const response = await fetch(url, { headers: HEADERS });
+        if (!response.ok) { alert('✗ ' + await response.text()); break; }
+      }
       document.querySelectorAll('tbody').forEach(body => delete body.shown);
       await load();
     } finally {
-      inFlight.delete(url);
+      inFlight.delete(key);
     }
   });
 }
@@ -584,15 +587,16 @@ function drawDevices() {
   const groupOptions = selected => '<option value=0>No group</option>' +
     stats.groups.map(g => `<option value=${g.id}${g.id === selected ? ' selected' : ''}>${esc(g.name)}</option>`).join('');
 
-  showRows('group-table', stats.groups.map(g =>
-    `<tr><td>${esc(g.name)}</td><td class=mut>${stats.clients.filter(c => c.group === g.id).length} seen</td>
-     <td class=end><button data-group=${g.id} data-name="${esc(g.name)}">remove</button></td></tr>`), 'no groups yet');
-
   const busiest = [...stats.clients].sort((a, b) => (b.blocked + b.allowed) - (a.blocked + a.allowed));
   $('activity-scale').textContent = `full height = ${busiestHour()} lookups.`;
   showRows('device-table', busiest.map(c => {
     const title = c.name ? `${esc(c.name)}<br><span class=mut>${c.ip}</span>` : c.ip;
-    const tag = c.banned ? ' <span class=tag>BANNED</span>' : c.ruled ? ' <span class=tag>BLOCKED BY RULE</span>' : '';
+    const held = c.banned || c.ruled;
+    const tag = (c.bonus ? ` <span class=tag>BONUS ${Math.ceil(c.bonus / 60)} MIN</span>`
+      : c.banned ? ' <span class=tag>BANNED</span>' : c.ruled ? ' <span class=tag>BLOCKED BY RULE</span>' : '') +
+      (c.new ? ' <span class=tag>NEW</span>' : '');
+    const bonus = c.bonus ? actionButton(`/bonus?mac=${c.mac}&m=0`, 'End bonus')
+      : held && identified(c) ? actionButton(`/bonus?mac=${c.mac}&m=30`, '+30 min') : '';
     return `<tr><td>${title}${tag}</td>
       <td><select data-mac="${c.mac}" aria-label=Group ${identified(c) ? '' : 'disabled'}>${groupOptions(c.group)}</select></td>
       <td>${identified(c) ? c.mac : '<span class=mut>waiting for address</span>'}</td>
@@ -601,15 +605,26 @@ function drawDevices() {
       <td>${countsFor(c.ip) ? smallColumns(countsFor(c.ip)) : ''}</td>
       <td class=end>
         <a class=btn href="#devices/${c.ip}">Activity</a>
+        ${bonus}
         <button class=ban data-u="/ban?ip=${c.ip}">${c.banned ? 'Unban' : 'Ban'}</button>
         <button data-rename="${c.mac}" data-name="${esc(c.name)}" ${identified(c) ? '' : 'disabled title="Turn the device on first"'}>Name</button>
       </td></tr>`;
   }), 'no devices yet');
 }
 
+function drawNewDevices() {
+  const fresh = stats.clients.filter(c => c.new);
+  $('new-devices').hidden = !fresh.length;
+  $('new-names').textContent = fresh.slice(0, 4).map(deviceName).join(', ') + (fresh.length > 4 ? '…' : '');
+  $('new-count').textContent = fresh.length === 1 ? '1 new device' : fresh.length + ' new devices';
+}
+$('known-button').onclick = e => act('/known', e.target);
+
 // "#devices/192.168.1.20" opens one device.
 const openDevice = () => (location.hash.match(/^#devices\/([0-9.]+)$/) || [])[1];
 
+const EVERYONE = 9;                    // a rule's group number when it is for every device
+const appliesTo = (r, device) => r.g === EVERYONE || (r.g ? r.g === device.group : r.mac === device.mac);
 // A plain entry covers its subdomains; one with a * must match the whole name.
 const isPattern = entry => entry.includes('*');
 const covers = (rule, domain) => isPattern(rule)
@@ -617,8 +632,8 @@ const covers = (rule, domain) => isPattern(rule)
   : domain === rule || domain.endsWith('.' + rule);
 // The block or ban that applies to this lookup right now, whatever happened last time.
 function blockNow(lookup, device) {
-  const active = stats.rules.filter(r => r.on && (r.g ? r.g === device.group : r.mac === device.mac));
-  if (active.some(r => r.a === BAN)) return { ban: true };
+  const active = stats.rules.filter(r => r.on && appliesTo(r, device));
+  if (!device.bonus && active.some(r => r.a === BAN)) return { ban: true };
   const rule = active.find(r => r.a === BLOCK && covers(r.d, lookup.d));
   if (rule) return { rule };
   const listed = !stats.allow.some(d => covers(d, lookup.d)) && stats.custom.find(d => covers(d, lookup.d));
@@ -629,7 +644,7 @@ function blockNow(lookup, device) {
 function lookupActions(lookup, device) {
   const now = blockNow(lookup, device);
   if (now && now.ban) return '<a class=btn href=#rules>Banned by a rule</a>';
-  if (now && now.rule) return actionButton('/rule?del=' + now.rule.id, now.rule.g ? 'Unblock for group' : 'Unblock here');
+  if (now && now.rule) return actionButton('/rule?del=' + now.rule.id, now.rule.g === EVERYONE ? 'Unblock everywhere' : now.rule.g ? 'Unblock for group' : 'Unblock here');
   // A pattern blocks other names too, so this one is excepted from it.
   if (now) return isPattern(now.listed) ? actionButton('/allow?d=' + query(lookup.d), 'Allow everywhere')
     : actionButton('/unblock?d=' + query(now.listed), 'Unblock everywhere');
@@ -694,6 +709,7 @@ onClick('device-table', button => {
   if (name !== null) act(`/name?mac=${query(mac)}&n=${query(name)}`, button);
 });
 onClick('group-table', button => {
+  if (button.dataset.filter) act(`/filter?g=${button.dataset.filter}&f=${button.dataset.value}`, button);
   const id = button.dataset.group;
   if (id && confirm(`Remove group "${button.dataset.name}" and its rules?`)) act('/group?del=' + id, button);
 });
@@ -717,6 +733,8 @@ function drawDomains() {
     $('clear-' + name).disabled = !rows.length || inFlight.has('/clear?list=' + name);
     fillTargets($(name + '-who'), '<option value="">Everyone</option>' + targetOptions());
   }
+  fillTargets($('app-who'), '<option value="">Everyone</option>' + targetOptions());
+  fillTargets($('why-who'), '<option value="">Any device</option>' + targetOptions());
 }
 // Refills a drop-down only when its entries change, keeping the choice.
 function fillTargets(select, options) {
@@ -743,11 +761,68 @@ $('clear-block').onclick = e => {
   if (confirm('Unblock every domain you blocked, including device and group rules?')) act('/clear?list=block', e.target);
 };
 
+// Best effort: the names each service is known to use. Apps change them.
+const APPS = {
+  TikTok: ['tiktok.com', 'tiktokv.com', 'tiktokcdn.com', 'tiktokcdn-us.com', 'byteoversea.com', 'ibytedtos.com', 'musical.ly'],
+  YouTube: ['youtube.com', 'youtu.be', 'ytimg.com', 'googlevideo.com', 'youtubei.googleapis.com'],
+  Roblox: ['roblox.com', 'rbxcdn.com'],
+  Fortnite: ['fortnite.com', 'epicgames.com', 'epicgames.dev'],
+  Instagram: ['instagram.com', 'cdninstagram.com'],
+  Snapchat: ['snapchat.com', 'sc-cdn.net', 'snapkit.com'],
+  Facebook: ['facebook.com', 'fbcdn.net', 'facebook.net'],
+  Netflix: ['netflix.com', 'nflxvideo.net', 'nflximg.net', 'nflxso.net'],
+  Discord: ['discord.com', 'discord.gg', 'discordapp.com', 'discordapp.net'],
+};
+$('app-name').innerHTML = Object.keys(APPS).map(name => `<option>${name}</option>`).join('');
+// The rule-target text ("g=1", "mac=..") as the fields a rule or device carries.
+const targetOf = who => who.startsWith('g=') ? { g: Number(who.slice(2)) } : { g: 0, mac: who.slice(4) };
+$('app-block').onclick = e => {
+  const who = $('app-who').value;
+  act(APPS[$('app-name').value].map(d => who ? ruleUrl(BLOCK, d, who) : '/addblock?d=' + d), e.target);
+};
+$('app-unblock').onclick = e => {
+  const who = $('app-who').value, domains = APPS[$('app-name').value], target = who && targetOf(who);
+  act(who ? stats.rules.filter(r => r.a === BLOCK && domains.includes(r.d) && r.g === target.g && (r.g || r.mac === target.mac))
+      .map(r => '/rule?del=' + r.id)
+    : domains.filter(d => stats.custom.includes(d)).map(d => '/unblock?d=' + d), e.target);
+};
+
+// Why a name is or is not answered, in the order the board decides. No device: only what is everyone's.
+function explain(domain, who, listed) {
+  const target = who ? targetOf(who) : null;
+  const device = !target ? {} : target.g ? { group: target.g } : stats.clients.find(c => c.mac === target.mac) || target;
+  const rules = stats.rules.filter(r => r.on && appliesTo(r, device));
+  const banRule = !device.bonus && (device.banned || rules.some(r => r.a === BAN));
+  if (banRule) return 'Refused: this device is banned, so every name is.';
+  const rule = action => rules.find(r => r.a === action && covers(r.d, domain));
+  const blocked = rule(BLOCK), allowed = rule(ALLOW);
+  if (blocked) return `Blocked by a rule: ${blocked.d}, for ${targetName(blocked)}.`;
+  if (allowed) return `Allowed by a rule: ${allowed.d}, for ${targetName(allowed)}.`;
+  if (stats.blocking === false) return 'Allowed: blocking is paused.';
+  const own = stats.allow.find(d => covers(d, domain)), mine = stats.custom.find(d => covers(d, domain));
+  if (own) return `Allowed: your allow list has ${own}.`;
+  if (mine) return `Blocked: your block list has ${mine}.`;
+  return listed ? 'Blocked: it is in the downloaded blocklist.' : 'Allowed: nothing blocks it.';
+}
+$('why-check').onclick = async e => {
+  const domain = $('why-domain').value.trim().toLowerCase().replace(/^[a-z]+:\/\//, '').split('/')[0].replace(/^www\./, '');
+  if (!domain) return;
+  await busy([e.target], async () => {
+    const response = await fetch('/listed?d=' + query(domain), { headers: HEADERS });
+    const who = $('why-who').value, group = stats.groups.find(g => 'g=' + g.id === who ||
+      stats.clients.some(c => 'mac=' + c.mac === who && c.group === g.id));
+    $('why-answer').textContent = !response.ok ? 'Enter a domain such as example.com.'
+      : explain(domain, who, await response.text() === '1') +
+        (group && group.filter & FAMILY ? ' The family filter may still refuse it.' : '');
+  });
+};
+
 // =============================== rules ================================
 // target is "g=<group id>" or "mac=<address>".
 const ruleUrl = (action, domain, target) => `/rule?a=${action}&d=${query(domain)}&${target}`;
 const ruleName = r => r.a === BAN ? 'Ban all internet' : (r.a === BLOCK ? 'Block ' : 'Allow ') + r.d;
 function targetName(rule) {
+  if (rule.g === EVERYONE) return 'Everyone';
   if (rule.g) return 'Group: ' + ((stats.groups.find(g => g.id === rule.g) || {}).name || rule.g);
   const device = stats.clients.find(c => c.mac === rule.mac);
   return 'Device: ' + (device ? deviceName(device) : rule.mac);
@@ -789,29 +864,40 @@ function ruleState(r) {
   return 'waiting';
 }
 
-// Domains blocked or allowed for every device, shown beside the rules.
-function everyoneRows() {
-  const row = (name, url) => `<tr><td>${esc(name)}</td><td>Everyone</td><td>always</td>
-     <td><span class="badge live">active now</span></td><td class=end>${actionButton(url, 'remove')}</td></tr>`;
-  return stats.custom.map(d => row('Block ' + d, '/unblock?d=' + query(d)))
-    .concat(stats.allow.map(d => row('Allow ' + d, '/unallow?d=' + query(d))));
+const ACTIONS = ['Ban', 'Block', 'Allow'];
+// A coloured tag for what the rule does, then what it does it to.
+const ruleCells = (action, domain, who, when, state, tone, url) =>
+  `<tr><td><span class="badge act-${action}">${ACTIONS[action]}</span> ${action === BAN ? 'all internet' : esc(domain)}</td>
+   <td>${esc(who)}</td><td>${esc(when)}</td><td><span class="badge ${tone}">${state}</span></td>
+   <td class=end>${actionButton(url, 'remove')}</td></tr>`;
+// Running rules first, then the ones waiting. The lists for everyone stop while blocking is paused; rules do not.
+function ruleRows() {
+  const paused = stats.blocking === false;
+  const own = [...stats.rules].sort((a, b) => b.on - a.on).map(r => ruleCells(r.a, r.d, targetName(r), whenText(r),
+    ruleState(r), r.on ? 'on' : '', '/rule?del=' + r.id));
+  const everyone = (action, url) => d =>
+    ruleCells(action, d, 'Everyone', 'always', paused ? 'paused' : 'active now', paused ? 'own' : 'on', url + query(d));
+  return own.concat(stats.custom.map(everyone(BLOCK, '/unblock?d=')), stats.allow.map(everyone(ALLOW, '/unallow?d=')));
 }
 
 function drawRules() {
-  showRows('rule-table', stats.rules.map(r =>
-    `<tr><td>${esc(ruleName(r))}</td><td>${esc(targetName(r))}</td><td>${esc(whenText(r))}</td>
-     <td><span class="badge ${r.on ? 'live' : ''}">${ruleState(r)}</span></td>
-     <td class=end>${actionButton('/rule?del=' + r.id, 'remove')}</td></tr>`).concat(everyoneRows()), 'no rules yet');
+  const rows = ruleRows();
+  const active = stats.rules.filter(r => r.on).length + (stats.blocking === false ? 0 : stats.custom.length + stats.allow.length);
+  $('rules-count').textContent = rows.length ? `${active} of ${rows.length} active` : '';
+  showRows('rule-table', rows, 'No rules yet. Add one above, or try a quick start.');
 
   const filterSwitch = (group, flag, label) =>
     `<input type=checkbox data-filter=${group.id} data-value=${group.filter ^ flag}
       ${group.filter & flag ? 'checked' : ''} aria-label="${label} for ${esc(group.name)}">`;
-  showRows('filter-table', stats.groups.map(g =>
-    `<tr><td>${esc(g.name)}</td><td>${filterSwitch(g, SAFE_SEARCH, 'Safe search')}</td>
-     <td>${filterSwitch(g, FAMILY, 'Family filter')}</td></tr>`), 'add a group above first');
+  showRows('group-table', stats.groups.map(g =>
+    `<tr><td>${esc(g.name)}</td><td>${stats.clients.filter(c => c.group === g.id).length}</td>
+     <td>${filterSwitch(g, SAFE_SEARCH, 'Safe search')}</td><td>${filterSwitch(g, FAMILY, 'Family filter')}</td>
+     <td class=end><button data-group=${g.id} data-name="${esc(g.name)}">remove</button></td></tr>`), 'no groups yet');
 
-  const options = targetOptions();
-  if (fillTargets($('rule-target'), options)) describeRule();
+  if (fillTargets($('rule-target'), targetOptions() + `<option value="g=${EVERYONE}">Everyone</option>`)) describeRule();
+  // Names seen lately, offered while typing a rule's domain.
+  const seen = [...new Set(stats.recent.map(r => r.d))].map(d => `<option value="${esc(d)}">`).join('');
+  if ($('seen-domains').innerHTML !== seen) $('seen-domains').innerHTML = seen;
 }
 
 function browserZone() {
@@ -884,15 +970,12 @@ document.querySelectorAll('[data-preset]').forEach(button => button.onclick = ()
   describeRule();
 });
 
-onClick('filter-table', box => {
-  if (box.dataset.filter) act(`/filter?g=${box.dataset.filter}&f=${box.dataset.value}`, box);
-});
-
 $('add-rule').onclick = async e => {
   const rule = formRule();
   if (!rule.target) return alert('No device or group yet.');
   if (rule.a !== BAN && !rule.d) return alert('Enter a domain.');
   if (!rule.schedule) return alert('Pick the days and times, or a date.');
+  if (rule.a === BAN && rule.target === 'g=' + EVERYONE && !confirm('Cut the internet for every device, including this one?')) return;
   const when = Object.entries(rule.schedule).filter(([, value]) => value)
     .map(([key, value]) => `&${key}=${value}`).join('');
   const button = e.target;
@@ -984,19 +1067,27 @@ $('firmware-form').onsubmit = e => {
   e.preventDefault();
   upload(e.target, 'firmware-file', 'firmware-message', '/update', 'flashing', async (response, message) => {
     if (response && !response.ok) message.textContent = '✗ ' + await response.text();
-    else await waitForRestart(message);
+    else await waitForRestart(message, e.target, 'update installed');
+  });
+};
+$('restore-form').onsubmit = e => {
+  e.preventDefault();
+  if (!confirm('Replace your lists, rules, groups and names with this backup? The board restarts.')) return;
+  upload(e.target, 'restore-file', 'restore-message', '/restore', 'restoring', async (response, message) => {
+    if (response && !response.ok) message.textContent = '✗ ' + await response.text();
+    else await waitForRestart(message, e.target, 'settings restored');
   });
 };
 // Waits for the board to return; a fresh uptime proves it really restarted.
-async function waitForRestart(message) {
+async function waitForRestart(message, form, done) {
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   message.textContent = '✓ rebooting, about 15s...';
   await sleep(8000);
   for (let attempt = 0; attempt < 20; attempt++) {
     try {
       const after = await (await fetch('/stats.json', { signal: AbortSignal.timeout(3000) })).json();
-      message.textContent = after.up < 60 ? '✓ update installed, board is back' : '✗ board did not restart; not installed';
-      $('firmware-form').reset();
+      message.textContent = after.up < 60 ? `✓ ${done}, board is back` : '✗ board did not restart; not done';
+      form.reset();
       return;
     } catch (_) {
       await sleep(2000);
@@ -1065,6 +1156,7 @@ async function load() {
   await loadActivity();
   drawOverview();
   drawDevices();
+  drawNewDevices();
   drawDomains();
   drawRules();
   drawSettings();

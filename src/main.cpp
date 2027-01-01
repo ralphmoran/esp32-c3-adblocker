@@ -15,12 +15,13 @@
   #include <ESPmDNS.h>
   #include <Update.h>           // firmware OTA
   #include <Preferences.h>      // NVS store for provisioned WiFi creds
-  #include "lwip/etharp.h"
+#include "lwip/etharp.h"
   #include "lwip/sockets.h"
   #include "esp_task.h"          // ESP_TASK_TCPIP_PRIO
   #include "freertos/message_buffer.h"
   #include "lwip/netif.h"
   #include "esp_netif.h"           // esp_netif_tcpip_exec
+#include "backup_rules.h"
 #include "auth.h"              // stored admin password + setup code (nothing compiled in)
 #include "domain_rules.h"
 #include "list_rules.h"      // domain/name validation + recent-blocked ring
@@ -108,6 +109,8 @@ struct DeviceName { uint8_t mac[6]; char name[NAME_MAX_LEN + 1]; };
 DeviceName names[MAX_NAMES]; int numNames = 0;
 
 BanList<32> banned;                   // devices refused all lookups, saved to /banned.txt
+static MacSet<MAX_CLIENTS> known;     // devices the owner has seen, saved to /known.bin
+static BonusList<8> bonusTime;        // bans lifted for a while
 #ifndef RULE_MAX
 #define RULE_MAX 100                  // about 108 bytes each
 #endif
@@ -154,6 +157,7 @@ static uint32_t uptimeSeconds() {
 #include "app/dashboard.h"    // the JSON the dashboard reads
 #include "app/actions.h"      // requests that change something
 #include "app/updates.h"      // replacing the blocklist and the firmware
+#include "app/backup.h"       // saving the settings to a file, and putting them back
 #include "app/setup.h"        // the BOOT button, joining WiFi and the setup page
 #include "app/routes.h"       // which address does what
 
@@ -163,7 +167,7 @@ void setup() {
   if (!LittleFS.begin(true)) Serial.println("LittleFS FAILED");
   reopenBlocklist();
   Serial.printf("blocklist: %u domains\n", numHashes);
-  loadSet(custom); loadSet(allowed); loadNames(); loadBanned(); loadPolicy(); loadFilters(); loadUpdateCfg(); upstreamLoad();
+  loadSet(custom); loadSet(allowed); loadNames(); loadBanned(); loadPolicy(); loadFilters(); loadKnown(); loadUpdateCfg(); upstreamLoad();
   Serial.printf("custom: %d, allowed: %d, banned: %d\n", custom.n, allowed.n, banned.size());
   Serial.printf("[mem] free heap %u bytes\n", (unsigned)ESP.getFreeHeap());
 

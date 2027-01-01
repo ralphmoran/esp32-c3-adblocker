@@ -204,6 +204,7 @@ button.round { display: grid; place-items: center; width: 38px; height: 38px; pa
 /* ---------- tables ---------- */
 /* A list is as tall empty as with a full page of 10 rows, so nothing below it jumps. */
 .tw { overflow-x: auto; display: flex; flex-direction: column; min-height: 650px; }
+.tw:has(#group-table) { min-height: 300px; }     /* eight groups at most: a shorter fixed box */
 tbody td { height: 56px; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--line); }
@@ -219,6 +220,9 @@ tbody tr:last-child td { border-bottom: 0; }
 .pager:empty { display: none; }
 .badge { display: inline-block; border-radius: 6px; padding: 2px 9px; font-size: 11px; font-weight: 500; background: var(--soft); color: var(--mut); white-space: nowrap; }
 .badge.live { background: #f8514926; color: var(--bad); }
+.badge.on, .badge.act-2 { background: #3fb95026; color: var(--ok); }
+.badge.act-0 { background: #f8514926; color: var(--bad); }
+.badge.act-1 { background: #f0883e26; color: var(--warn); }
 .badge.list { background: #8b3cf72e; color: var(--accent-text); }
 .badge.own { background: #c9850030; color: var(--series2); }
 
@@ -250,6 +254,8 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
 .alert { display: flex; align-items: center; gap: 14px; padding: 14px 18px; margin-bottom: 16px; border: 1px solid var(--warn); border-radius: 12px; background: #f0883e1f; }
 .alert .icon { width: 30px; height: 30px; color: var(--warn); }
 .alert b { display: block; font-size: 15px; }
+.alert .grow { flex: 1; min-width: 0; }
+#new-devices { flex-wrap: wrap; }
 .alert span { color: var(--mut); font-size: 13px; }
 .settings { display: flex; flex-wrap: wrap; gap: 16px; }
 .settings > .panel { flex: 1 1 340px; margin: 0; }

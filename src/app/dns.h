@@ -192,8 +192,9 @@ static void answerQuery(const Packet& p, int qlen) {
     StateGuard g;
     Dev* c = getClient((uint32_t)cip);
     // Family rules: they beat both lists and stay on while blocking is paused.
-    const Verdict rule = policy.ruleCount() ? policy.judge(c->mac, dl ? domain : "", clockNow()) : Verdict::None;
-    bool ban = rule == Verdict::Banned || banned.has(c->mac, (uint32_t)cip);
+    const bool bonus = bonusTime.left(c->mac, uptimeSeconds()) > 0;   // bans lifted, blocks kept
+    const Verdict rule = policy.ruleCount() ? policy.judge(c->mac, dl ? domain : "", clockNow(), bonus) : Verdict::None;
+    bool ban = rule == Verdict::Banned || (!bonus && banned.has(c->mac, (uint32_t)cip));
     bool ruled = !ban && rule == Verdict::Blocked;
     const bool lists = !ban && rule == Verdict::None && blockingOn && dl && !covers(allowed, domain);
     const bool own = lists && covers(custom, domain);

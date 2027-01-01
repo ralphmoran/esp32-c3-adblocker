@@ -5,6 +5,7 @@
 #include "domain_rules.h"
 
 static const int GROUP_MAX = 8;
+static const int EVERYONE = GROUP_MAX + 1;   // a rule for every device
 static const int MEMBER_MAX = 32;
 
 struct Member { uint8_t mac[6]; uint8_t group; };
@@ -120,7 +121,7 @@ public:
   bool addRule(Action action, int id, const uint8_t* mac, const char* raw, const Schedule& when) {
     Rule r = {};
     if (action != Action::Ban && !normalizeEntry(raw, r.domain)) return false;
-    if (!when.valid() || (id ? !exists(id) : !macKnown(mac))) return false;
+    if (!when.valid() || (id != EVERYONE && (id ? !exists(id) : !macKnown(mac)))) return false;
     r.action = action; r.group = (uint8_t)id; r.when = when;
     if (!id) memcpy(r.mac, mac, 6);
     for (int i = 0; i < rules; i++) if (same(rule[i], r)) return true;
@@ -145,14 +146,14 @@ public:
       if (rule[i].when.until && rule[i].when.until <= now) rule[i] = rule[--rules];
   }
   // A ban beats a block, which beats an allow.
-  Verdict judge(const uint8_t* mac, const char* domain, const Clock& now) const {
-    if (!rules || !macKnown(mac)) return Verdict::None;    // the usual case costs one compare
+  Verdict judge(const uint8_t* mac, const char* domain, const Clock& now, bool bansLifted = false) const {
+    if (!rules) return Verdict::None;                      // the usual case costs one compare
     const int id = groupOf(mac);
     Verdict verdict = Verdict::None;
     for (int i = 0; i < rules; i++) {
       const Rule& r = rule[i];
       if (!targets(r, mac, id) || !r.when.covers(now, r.action != Action::Allow)) continue;
-      if (r.action == Action::Ban) return Verdict::Banned;
+      if (r.action == Action::Ban) { if (bansLifted) continue; return Verdict::Banned; }
       if (!matches(r.domain, domain)) continue;
       if (r.action == Action::Block) verdict = Verdict::Blocked;
       else if (verdict == Verdict::None) verdict = Verdict::Allowed;
@@ -185,14 +186,14 @@ public:
     for (int i = 0; i < rules; i++) {
       Rule& r = rule[i];
       r.domain[DOMAIN_MAX] = 0;
-      if ((uint8_t)r.action > (uint8_t)Action::Allow || r.group > GROUP_MAX || !r.when.valid()) return false;
+      if ((uint8_t)r.action > (uint8_t)Action::Allow || r.group > EVERYONE || !r.when.valid()) return false;
     }
     return true;
   }
 
 private:
   static bool targets(const Rule& r, const uint8_t* mac, int id) {
-    return r.group ? r.group == id : !memcmp(r.mac, mac, 6);
+    return r.group == EVERYONE || (r.group ? r.group == id : !memcmp(r.mac, mac, 6));
   }
   static bool same(const Rule& a, const Rule& b) {
     return a.action == b.action && a.group == b.group && !memcmp(a.mac, b.mac, 6) && !strcmp(a.domain, b.domain) &&

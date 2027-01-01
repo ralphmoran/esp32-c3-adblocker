@@ -57,7 +57,7 @@ static bool argNumber(const char* name, uint32_t max, uint32_t* out) {
 }
 static bool addRuleFromRequest() {             // call with the state lock held
   uint32_t a, g, days, start, stop, from, until;
-  if (!web.hasArg("a") || !argNumber("a", 2, &a) || !argNumber("g", GROUP_MAX, &g) || !argNumber("days", 127, &days) ||
+  if (!web.hasArg("a") || !argNumber("a", 2, &a) || !argNumber("g", EVERYONE, &g) || !argNumber("days", 127, &days) ||
       !argNumber("start", 1439, &start) || !argNumber("end", 1439, &stop) ||
       !argNumber("from", UINT32_MAX, &from) || !argNumber("until", UINT32_MAX, &until)) return false;
   uint8_t mac[6] = {};
@@ -80,6 +80,26 @@ static void handleClear() {                    // /clear?list=block or allow: th
   const String list = web.arg("list");
   if ((list != "block" && list != "allow") || !clearSet(list == "block" ? custom : allowed)) { replyDone(false); return; }
   changePolicy([] { policy.removeAll(web.arg("list") == "block" ? Action::Block : Action::Allow); return true; });
+}
+static void handleBonus() {                    // /bonus?mac=..&m=30   (m=0 ends it)
+  if (!requireAuth()) return;
+  uint8_t mac[6]; uint32_t minutes;
+  bool ok = parseMac(web.arg("mac").c_str(), mac) && argNumber("m", 240, &minutes);
+  if (ok) { StateGuard g; ok = bonusTime.grant(mac, uptimeSeconds(), minutes * 60); }
+  replyDone(ok);
+}
+static void handleKnown() {                    // /known: every device listed now is expected
+  if (!requireAuth()) return;
+  { StateGuard g; for (int i = 0; i < numClients; i++) known.add(clients[i].mac); }
+  replyDone(saveKnown());
+}
+static void handleListed() {                   // /listed?d=x.com: is it in the downloaded blocklist?
+  if (!requireLogin()) return;
+  char d[DOMAIN_MAX + 1];
+  if (!normalizeDomain(web.arg("d").c_str(), d)) { replyDone(false); return; }
+  bool hit;
+  { StateGuard g; hit = numHashes && isBlocked(d); }     // the DNS task shares the search buffers
+  web.send(200, "text/plain", hit ? "1" : "0");
 }
 static void handleBrowserTime() {              // /time?t=epoch; only while no server has answered
   if (!requireAuth()) return;

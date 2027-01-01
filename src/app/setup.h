@@ -12,9 +12,10 @@ static const int RESET_PIN = 0;     // classic ESP32 BOOT button (GPIO9 is a fla
 static void forgetWiFi() { prefs.begin("wifi", false); prefs.clear(); prefs.end(); }
 // Everything an owner chose. The blocklist and the printed setup code stay.
 static void eraseSettings() {
-  for (const char* path : {"/custom.txt", "/allow.txt", "/names.bin", "/banned.txt", "/policy.bin",
-                           "/filters.bin", "/tz.txt", "/upstream.cfg", "/update.cfg"})
+  for (const char* path : BACKUP_FILES) LittleFS.remove(path);     // whatever a backup holds is the owner's
+  for (const char* path : {"/upstream.cfg", "/update.cfg", "/upstream.cfg.new", "/update.cfg.new"})
     LittleFS.remove(path);
+  dropRestore();                                                   // and the half-written copies
 }
 static void pollResetButton() {
   static uint32_t since = 0;

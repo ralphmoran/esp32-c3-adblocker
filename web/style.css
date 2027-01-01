@@ -203,8 +203,8 @@ button.round { display: grid; place-items: center; width: 38px; height: 38px; pa
 
 /* ---------- tables ---------- */
 /* A list is as tall empty as with a full page of 10 rows, so nothing below it jumps. */
-.tw { overflow-x: auto; display: flex; flex-direction: column; min-height: 650px; }
-.tw:has(#group-table) { min-height: 300px; }     /* eight groups at most: a shorter fixed box */
+.tw { overflow-x: auto; display: flex; flex-direction: column; }
+#t-overview .tw { min-height: 650px; }     /* only here, beside Top blocked */
 tbody td { height: 56px; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--line); }
@@ -293,7 +293,7 @@ input[type=file]::file-selector-button { font: inherit; color: var(--text); back
 /* Phones: each table row becomes a small card, with the column names beside the values. */
 @media (max-width: 620px) {
   thead { display: none; }
-  .tw { min-height: 620px; }        /* 5 cards */
+  #t-overview .tw { min-height: 620px; }        /* 5 cards */
   tbody td { height: auto; }
   tbody, tr, td { display: block; width: 100%; }
   tbody tr { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; padding: 4px 0; }

@@ -87,9 +87,13 @@ static const int ACTIVITY_LEN = 24;   // 24 hourly counts per device, under 5 KB
 struct Dev { uint32_t ip; uint8_t mac[6]; uint32_t blocked, allowed, lastSeen; Buckets<ACTIVITY_LEN> activity; };
 Dev clients[MAX_CLIENTS]; int numClients = 0;
 
+#ifndef MAX_PATTERNS
+#define MAX_PATTERNS 16      // wildcard entries per list, 1 KB
+#endif
 struct DomainSet {           // user-managed domains: text in flash (one per line), hashes here
   const char* path;
   uint64_t hash[MAX_CUSTOM] = {}; int n = 0;
+  PatternSet<MAX_PATTERNS> wild;   // the entries with a *, also counted in n
   explicit DomainSet(const char* file) : path(file) {}
 };
 DomainSet custom("/custom.txt");    // always blocked

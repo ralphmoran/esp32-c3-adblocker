@@ -610,14 +610,18 @@ function drawDevices() {
 // "#devices/192.168.1.20" opens one device.
 const openDevice = () => (location.hash.match(/^#devices\/([0-9.]+)$/) || [])[1];
 
-const covers = (rule, domain) => domain === rule || domain.endsWith('.' + rule);
+// A plain entry covers its subdomains; one with a * must match the whole name.
+const isPattern = entry => entry.includes('*');
+const covers = (rule, domain) => isPattern(rule)
+  ? new RegExp('^' + rule.split('*').map(part => part.replaceAll('.', '\\.')).join('.*') + '$').test(domain)
+  : domain === rule || domain.endsWith('.' + rule);
 // The block or ban that applies to this lookup right now, whatever happened last time.
 function blockNow(lookup, device) {
   const active = stats.rules.filter(r => r.on && (r.g ? r.g === device.group : r.mac === device.mac));
   if (active.some(r => r.a === BAN)) return { ban: true };
   const rule = active.find(r => r.a === BLOCK && covers(r.d, lookup.d));
   if (rule) return { rule };
-  const listed = stats.custom.find(d => covers(d, lookup.d));
+  const listed = !stats.allow.some(d => covers(d, lookup.d)) && stats.custom.find(d => covers(d, lookup.d));
   return listed ? { listed } : null;
 }
 // What can be done about one lookup. Whatever is blocking it now can be lifted here,
@@ -626,7 +630,9 @@ function lookupActions(lookup, device) {
   const now = blockNow(lookup, device);
   if (now && now.ban) return '<a class=btn href=#rules>Banned by a rule</a>';
   if (now && now.rule) return actionButton('/rule?del=' + now.rule.id, now.rule.g ? 'Unblock for group' : 'Unblock here');
-  if (now) return actionButton('/unblock?d=' + query(now.listed), 'Unblock everywhere');
+  // A pattern blocks other names too, so this one is excepted from it.
+  if (now) return isPattern(now.listed) ? actionButton('/allow?d=' + query(lookup.d), 'Allow everywhere')
+    : actionButton('/unblock?d=' + query(now.listed), 'Unblock everywhere');
   // Only an Allow rule gets past the family filter.
   if (lookup.w === FAMILY_BLOCKED)
     return identified(device) ? actionButton(ruleUrl(ALLOW, lookup.d, 'mac=' + device.mac), 'Allow here') : '';
@@ -693,19 +699,49 @@ onClick('group-table', button => {
 });
 
 // ============================== domains ===============================
+// Everyone's list first, then what was chosen for one device or group.
+function domainRows(entries, action, removeUrl, removeLabel, moveUrl, moveLabel) {
+  const row = (domain, who, buttons) =>
+    `<tr><td>${esc(domain)}</td><td class=mut>${esc(who)}</td><td class=end>${buttons}</td></tr>`;
+  return entries.map(d => row(d, 'Everyone', actionButton(removeUrl + query(d), removeLabel) +
+      (isPattern(d) ? '' : ' ' + actionButton(moveUrl + query(d), moveLabel))))
+    .concat(stats.rules.filter(r => r.a === action).map(r =>
+      row(r.d, targetName(r) + (whenText(r) === 'always' ? '' : ' · ' + whenText(r)), actionButton('/rule?del=' + r.id, removeLabel))));
+}
 function drawDomains() {
-  const row = (domain, url) => `<tr><td>${esc(domain)}</td><td class=end>${actionButton(url + query(domain), 'remove')}</td></tr>`;
-  showRows('allow-table', stats.allow.map(d => row(d, '/unallow?d=')), 'none yet');
-  showRows('block-table', stats.custom.map(d => row(d, '/unblock?d=')), 'none yet');
+  const lists = [
+    ['allow', domainRows(stats.allow, ALLOW, '/unallow?d=', 'Remove', '/addblock?d=', 'Block')],
+    ['block', domainRows(stats.custom, BLOCK, '/unblock?d=', 'Unblock', '/allow?d=', 'Allow')]];
+  for (const [name, rows] of lists) {
+    showRows(name + '-table', rows, 'none yet');
+    $('clear-' + name).disabled = !rows.length || inFlight.has('/clear?list=' + name);
+    fillTargets($(name + '-who'), '<option value="">Everyone</option>' + targetOptions());
+  }
 }
-function addDomain(inputId, url, button) {
-  const domain = $(inputId).value.trim();
+// Refills a drop-down only when its entries change, keeping the choice.
+function fillTargets(select, options) {
+  if (document.activeElement === select || select.dataset.html === options) return false;
+  const chosen = select.value;
+  select.dataset.html = options;
+  select.innerHTML = options;
+  if ([...select.options].some(o => o.value === chosen)) select.value = chosen;
+  return true;
+}
+// Everyone goes on the list; a device or a group gets a rule.
+function addDomain(name, action, listUrl, button) {
+  const input = $(name + '-domain'), domain = input.value.trim(), who = $(name + '-who').value;
   if (!domain) return;
-  act(url + query(domain), button);
-  $(inputId).value = '';
+  act(who ? ruleUrl(action, domain, who) : listUrl + query(domain), button);
+  input.value = '';
 }
-$('add-allow').onclick = e => addDomain('allow-domain', '/allow?d=', e.target);
-$('add-block').onclick = e => addDomain('block-domain', '/addblock?d=', e.target);
+$('add-allow').onclick = e => addDomain('allow', ALLOW, '/allow?d=', e.target);
+$('add-block').onclick = e => addDomain('block', BLOCK, '/addblock?d=', e.target);
+$('clear-allow').onclick = e => {
+  if (confirm('Remove every allowed domain, including device and group rules?')) act('/clear?list=allow', e.target);
+};
+$('clear-block').onclick = e => {
+  if (confirm('Unblock every domain you blocked, including device and group rules?')) act('/clear?list=block', e.target);
+};
 
 // =============================== rules ================================
 // target is "g=<group id>" or "mac=<address>".
@@ -714,8 +750,13 @@ const ruleName = r => r.a === BAN ? 'Ban all internet' : (r.a === BLOCK ? 'Block
 function targetName(rule) {
   if (rule.g) return 'Group: ' + ((stats.groups.find(g => g.id === rule.g) || {}).name || rule.g);
   const device = stats.clients.find(c => c.mac === rule.mac);
-  return device ? deviceName(device) : rule.mac;
+  return 'Device: ' + (device ? deviceName(device) : rule.mac);
 }
+// Every group and known device a rule can be for, as drop-down entries.
+const targetOptions = () =>
+  stats.groups.map(g => `<option value="g=${g.id}">Group: ${esc(g.name)}</option>`).join('') +
+  stats.clients.filter(identified)
+    .map(c => `<option value="mac=${c.mac}">Device: ${esc(deviceName(c))}</option>`).join('');
 const clockText = minutes => String(minutes / 60 | 0).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
 function whenText(r) {
   const parts = [];
@@ -769,18 +810,8 @@ function drawRules() {
     `<tr><td>${esc(g.name)}</td><td>${filterSwitch(g, SAFE_SEARCH, 'Safe search')}</td>
      <td>${filterSwitch(g, FAMILY, 'Family filter')}</td></tr>`), 'add a group above first');
 
-  const options =
-    stats.groups.map(g => `<option value="g=${g.id}">Group: ${esc(g.name)}</option>`).join('') +
-    stats.clients.filter(identified)
-      .map(c => `<option value="mac=${c.mac}">${esc(deviceName(c))}</option>`).join('');
-  const target = $('rule-target');
-  if (document.activeElement !== target && target.dataset.html !== options) {
-    const chosen = target.value;
-    target.dataset.html = options;
-    target.innerHTML = options;
-    if (chosen) target.value = chosen;
-    describeRule();
-  }
+  const options = targetOptions();
+  if (fillTargets($('rule-target'), options)) describeRule();
 }
 
 function browserZone() {

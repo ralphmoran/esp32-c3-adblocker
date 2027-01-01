@@ -239,20 +239,24 @@
 <section id=t-domains>
   <div class=panel>
     <h2>Allowed</h2>
-    <div class=mut>Never blocked, subdomains included.</div>
+    <div class=mut>Never blocked, subdomains included. <code>*</code> matches anything: <code>*school*</code></div>
     <div class=row>
       <input id=allow-domain placeholder="example.com" aria-label="Domain to allow">
+      <select id=allow-who aria-label="Allow for"></select>
       <button class=go id=add-allow>Allow domain</button>
+      <button id=clear-allow>Remove all</button>
     </div>
     <div class=tw><table id=allow-table class=plain><tbody></tbody></table></div>
   </div>
 
   <div class=panel>
     <h2>Blocked by you</h2>
-    <div class=mut>Added on top of the blocklist.</div>
+    <div class=mut>Added on top of the blocklist. <code>*</code> matches anything: <code>*tracker*</code></div>
     <div class=row>
       <input id=block-domain placeholder="ads.example.com" aria-label="Domain to block">
+      <select id=block-who aria-label="Block for"></select>
       <button class=go id=add-block>Block domain</button>
+      <button id=clear-block>Unblock all</button>
     </div>
     <div class=tw><table id=block-table class=plain><tbody></tbody></table></div>
   </div>

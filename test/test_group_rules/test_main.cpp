@@ -145,6 +145,47 @@ static void test_rules_saved_by_the_previous_version_are_kept() {
   TEST_ASSERT_FALSE(q.import(old));
 }
 
+static void test_wildcard_entries() {
+  char out[DOMAIN_MAX + 1];
+  TEST_ASSERT_TRUE(normalizeEntry(" RR*---sn* ", out));
+  TEST_ASSERT_EQUAL_STRING("rr*---sn*", out);
+  TEST_ASSERT_TRUE(normalizeEntry("*.Example.com", out));       // still a plain domain
+  TEST_ASSERT_EQUAL_STRING("example.com", out);
+  TEST_ASSERT_FALSE(normalizeEntry("*", out));
+  TEST_ASSERT_FALSE(normalizeEntry("*ab*", out));               // too short
+  TEST_ASSERT_FALSE(normalizeEntry("*com*", out));              // too broad
+  TEST_ASSERT_FALSE(normalizeEntry("bad/*name", out));
+  TEST_ASSERT_TRUE(matches("rr*---sn*", "rr3---sn-abc.googlevideo.com"));
+  TEST_ASSERT_TRUE(matches("*googlevideo*", "rr3---sn-abc.googlevideo.com"));
+  TEST_ASSERT_FALSE(matches("rr3---sn*", "rr4---sn-abc.googlevideo.com"));
+  TEST_ASSERT_FALSE(matches("*video", "video.example.com"));
+  TEST_ASSERT_TRUE(matches("example.com", "a.example.com"));
+  TEST_ASSERT_FALSE(matches("example.com", "badexample.com"));
+}
+static void test_pattern_set() {
+  PatternSet<2> set;
+  TEST_ASSERT_TRUE(set.add("*ads*"));
+  TEST_ASSERT_TRUE(set.add("track*"));
+  TEST_ASSERT_FALSE(set.add("*more*"));
+  TEST_ASSERT_TRUE(set.matches("my.ads.net"));
+  set.remove("*ads*");
+  TEST_ASSERT_FALSE(set.matches("my.ads.net"));
+  TEST_ASSERT_TRUE(set.matches("tracker.io"));
+  set.clear();
+  TEST_ASSERT_FALSE(set.matches("tracker.io"));
+}
+static void test_pattern_rules_and_clearing() {
+  static Policy<4> policy;
+  const uint8_t mac[6] = {2, 0, 0, 0, 0, 1};
+  const Clock now = {};
+  const Schedule always = {};
+  TEST_ASSERT_TRUE(policy.addRule(Action::Block, 0, mac, "*googlevideo*", always));
+  TEST_ASSERT_TRUE(policy.addRule(Action::Ban, 0, mac, "", always));
+  TEST_ASSERT_TRUE(policy.addRule(Action::Allow, 0, mac, "school.example", always));
+  TEST_ASSERT_TRUE(policy.judge(mac, "a.googlevideo.com", now) == Verdict::Banned);
+  policy.removeAll(Action::Block);
+  TEST_ASSERT_EQUAL(2, policy.ruleCount());
+}
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_groups_are_created_reused_and_limited);
@@ -156,5 +197,8 @@ int main() {
   RUN_TEST(test_ended_rules_are_purged_and_zones_checked);
   RUN_TEST(test_group_filters_are_bounded);
   RUN_TEST(test_rules_saved_by_the_previous_version_are_kept);
+  RUN_TEST(test_wildcard_entries);
+  RUN_TEST(test_pattern_set);
+  RUN_TEST(test_pattern_rules_and_clearing);
   return UNITY_END();
 }

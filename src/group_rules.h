@@ -119,7 +119,7 @@ public:
   // Target: a group id, or group 0 with a device's MAC.
   bool addRule(Action action, int id, const uint8_t* mac, const char* raw, const Schedule& when) {
     Rule r = {};
-    if (action != Action::Ban && !normalizeDomain(raw, r.domain)) return false;
+    if (action != Action::Ban && !normalizeEntry(raw, r.domain)) return false;
     if (!when.valid() || (id ? !exists(id) : !macKnown(mac))) return false;
     r.action = action; r.group = (uint8_t)id; r.when = when;
     if (!id) memcpy(r.mac, mac, 6);
@@ -135,6 +135,10 @@ public:
       if (rule[i].id == ruleId) { rule[i] = rule[--rules]; return true; }
     return false;
   }
+  void removeAll(Action action) {
+    for (int i = rules - 1; i >= 0; i--)
+      if (rule[i].action == action) rule[i] = rule[--rules];
+  }
   // Drops rules whose end date has passed, so they stop using slots.
   void purge(uint32_t now) {
     for (int i = rules - 1; i >= 0; i--)
@@ -149,7 +153,7 @@ public:
       const Rule& r = rule[i];
       if (!targets(r, mac, id) || !r.when.covers(now, r.action != Action::Allow)) continue;
       if (r.action == Action::Ban) return Verdict::Banned;
-      if (!under(r.domain, domain)) continue;
+      if (!matches(r.domain, domain)) continue;
       if (r.action == Action::Block) verdict = Verdict::Blocked;
       else if (verdict == Verdict::None) verdict = Verdict::Allowed;
     }
@@ -187,10 +191,6 @@ public:
   }
 
 private:
-  static bool under(const char* parent, const char* domain) {
-    const size_t p = strlen(parent), d = strlen(domain);
-    return d >= p && !strcmp(domain + d - p, parent) && (d == p || domain[d - p - 1] == '.');
-  }
   static bool targets(const Rule& r, const uint8_t* mac, int id) {
     return r.group ? r.group == id : !memcmp(r.mac, mac, 6);
   }

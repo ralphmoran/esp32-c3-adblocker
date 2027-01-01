@@ -15,6 +15,7 @@ static void registerRoutes() {
   web.on("/history.json", handleHistory);
   web.on("/activity.json", handleActivity);
   web.on("/ban", handleBan);
+  web.on("/clear", handleClear);
   web.on("/group", handleGroup);
   web.on("/filter", handleFilter);
   web.on("/assign", handleAssign);

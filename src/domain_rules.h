@@ -29,6 +29,72 @@ inline bool normalizeDomain(const char* in, char* out) {   // out: DOMAIN_MAX + 
   return dot;
 }
 
+// An entry with a * is a wildcard pattern, matched against the whole name.
+static const size_t PATTERN_MAX_LEN = 63;
+inline bool isPattern(const char* entry) { return strchr(entry, '*') != nullptr; }
+
+// No recursion, and at worst pattern length times name length.
+inline bool globMatch(const char* pattern, const char* text) {
+  const char* star = nullptr;
+  const char* retry = nullptr;
+  while (*text) {
+    if (*pattern == '*') { star = ++pattern; retry = text; }
+    else if (*pattern == *text) { pattern++; text++; }
+    else if (star) { pattern = star; text = ++retry; }
+    else return false;
+  }
+  while (*pattern == '*') pattern++;
+  return !*pattern;
+}
+
+// A plain entry covers its subdomains; a pattern must match the whole name.
+inline bool matches(const char* entry, const char* domain) {
+  if (isPattern(entry)) return globMatch(entry, domain);
+  const size_t e = strlen(entry), d = strlen(domain);
+  return d >= e && !strcmp(domain + d - e, entry) && (d == e || domain[d - e - 1] == '.');
+}
+
+// What may be put on a list or in a rule: a domain, or a pattern that is not too broad.
+inline bool normalizeEntry(const char* in, char* out) {    // out: DOMAIN_MAX + 1
+  while (*in == ' ') in++;
+  if (!isPattern(in[0] == '*' && in[1] == '.' ? in + 2 : in)) return normalizeDomain(in, out);
+  size_t n = strlen(in);
+  while (n && (in[n - 1] == ' ' || in[n - 1] == '.')) n--;
+  if (n > PATTERN_MAX_LEN) return false;
+  size_t literal = 0;
+  for (size_t i = 0; i < n; i++) {
+    char c = in[i];
+    if (c >= 'A' && c <= 'Z') c += 32;
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_' || c == '*')) return false;
+    literal += c != '*' && c != '.';
+    out[i] = c;
+  }
+  out[n] = 0;
+  return literal >= 3 && !globMatch(out, "a.com") && !globMatch(out, "a.net") && !globMatch(out, "a.org");
+}
+
+// A list's patterns, held as text: a hash cannot match a wildcard.
+template <int N>
+struct PatternSet {
+  char text[N][PATTERN_MAX_LEN + 1] = {};
+  int n = 0;
+  bool full() const { return n >= N; }
+  bool add(const char* pattern) {
+    if (full() || strlen(pattern) > PATTERN_MAX_LEN) return false;
+    strcpy(text[n++], pattern);
+    return true;
+  }
+  void remove(const char* pattern) {
+    for (int i = 0; i < n; i++)
+      if (!strcmp(text[i], pattern)) { if (i != --n) strcpy(text[i], text[n]); return; }
+  }
+  void clear() { n = 0; }
+  bool matches(const char* domain) const {
+    for (int i = 0; i < n; i++) if (globMatch(text[i], domain)) return true;
+    return false;
+  }
+};
+
 // Keeps printable ASCII only, trimmed, at most NAME_MAX_LEN characters.
 inline void cleanName(const char* in, char* out) {          // out: NAME_MAX_LEN + 1
   size_t n = 0;

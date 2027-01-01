@@ -15,6 +15,8 @@ A **whole-home DNS ad blocker** on a **$2 ESP32-C3**, no PSRAM needed.
 |---|---|
 | ![Rules and groups](screenshots/rules.png) | ![Settings](screenshots/settings.png) |
 
+![Domains: who each block or allow applies to](screenshots/domains.png)
+
 ![Phone layout: dashboard, devices and rules](screenshots/phones.png)
 
 <details>
@@ -96,7 +98,7 @@ power it retries once at 8.5 dBm. To pin a power level, build with e.g.
 |---|---|
 | Dashboard | Trends, health and board gauges, top devices, recent and top blocked, history, schedule |
 | Devices | Devices and their group, 24-hour activity columns, each device's lookups |
-| Domains | Your allow and block lists |
+| Domains | Allow or block for everyone, a group or a device; `*` patterns |
 | Rules | Schedules with quick starts, groups, group filters |
 | Settings | Time zone; advanced: lists, upstream DNS, firmware, WiFi |
 
@@ -190,6 +192,11 @@ dig @<c3-ip> github.com        # -> real IP  (forwarded)
 - Time comes from your router, else public servers, else your browser.
 - After a power cut, dated bans stay on; weekly hours wait for the time.
 - Up to 8 groups, 32 grouped devices, 100 rules; subdomains included.
+- `*` is a wildcard: `*googlevideo*`, `rr*---sn*`. It matches the whole name.
+- Patterns: 16 allowed, 16 blocked, up to 63 characters.
+- Too broad ones like `*com*` are rejected. Allow wins over block.
+- *Domains*: block or allow for everyone, a group, or a device.
+- Its rows say who each applies to; *Unblock all* clears.
 - Saving a weekly rule also saves the time zone, if none is set.
 
 </details>
@@ -323,7 +330,7 @@ The whole dashboard, including `/` and `/stats.json`, needs **HTTP Basic Auth**:
 passwords in a minute, from anywhere, slow new sign-ins to one every 2 seconds for 30 seconds. Five wrong
 passwords lock that client out for 30 seconds. State-changing endpoints:
 
-- `/ban`, `/addblock`, `/unblock`, `/forgetwifi`
+- `/ban`, `/addblock`, `/unblock`, `/clear`, `/forgetwifi`
 - `/upload`, `/update` (blocklist and firmware OTA)
 - `/setupdate`, `/fetchnow`
 - `/allow`, `/unallow`, `/name`, `/pause`, `/resume`, `/setdns`
@@ -439,6 +446,7 @@ Know these before relying on it.
 - **Firmware over WiFi:** tap `BOOT`; holding it 5 seconds erases WiFi, password and settings.
 - **iPhones:** Connectivity Assist loads blocked pages over cellular. Turn it off.
 - **Unblocking** can take a minute, because devices cache blocked answers.
+- **Patterns** can break sites: `*googlevideo*` stops YouTube videos.
 - **`0.0.0.0` on a computer** may show your own local web server.
 - **Work VPNs** send some domains to their own DNS, skipping the board.
 - **A large list** can't be updated over WiFi; use `pio run -t uploadfs`.

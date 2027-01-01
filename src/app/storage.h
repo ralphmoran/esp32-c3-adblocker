@@ -29,32 +29,42 @@ static int indexIn(const DomainSet& set, uint64_t h) {
 }
 static bool removeDomain(DomainSet& set, const String& raw) {
   char d[DOMAIN_MAX + 1];
-  if (!normalizeDomain(raw.c_str(), d)) return false;
+  if (!normalizeEntry(raw.c_str(), d)) return false;
   int i = indexIn(set, fnv40(d, strlen(d)));
   if (i < 0 || !rewriteList(set, d, nullptr)) return false;
   StateGuard g;
   set.hash[i] = set.hash[--set.n];
+  if (isPattern(d)) set.wild.remove(d);
   return true;
 }
+static bool roomFor(const DomainSet& set, const char* d) { return set.n < MAX_CUSTOM && !(isPattern(d) && set.wild.full()); }
 static void rememberDomain(DomainSet& set, const char* d) {     // RAM only
   const uint64_t h = fnv40(d, strlen(d));
-  if (set.n >= MAX_CUSTOM || indexIn(set, h) >= 0) return;
+  if (!roomFor(set, d) || indexIn(set, h) >= 0) return;
   StateGuard g;
+  if (isPattern(d) && !set.wild.add(d)) return;
   set.hash[set.n++] = h;
 }
 static bool addDomain(DomainSet& set, const String& raw) {
   char d[DOMAIN_MAX + 1];
-  if (!normalizeDomain(raw.c_str(), d)) return false;
+  if (!normalizeEntry(raw.c_str(), d)) return false;
   if (indexIn(set, fnv40(d, strlen(d))) >= 0) return true;
-  if (set.n >= MAX_CUSTOM || !rewriteList(set, nullptr, d)) return false;
+  if (!roomFor(set, d) || !rewriteList(set, nullptr, d)) return false;
   rememberDomain(set, d);
   return true;
 }
+static bool clearSet(DomainSet& set) {
+  if (!replaceFile(set.path, [](File&) { return true; })) return false;
+  StateGuard g;
+  set.n = 0;
+  set.wild.clear();
+  return true;
+}
 static void loadSet(DomainSet& set) {
-  set.n = 0; File f = LittleFS.open(set.path, "r"); if (!f) return;
+  set.n = 0; set.wild.clear(); File f = LittleFS.open(set.path, "r"); if (!f) return;
   forEachEntry(f, [&](const char* line) {
     char d[DOMAIN_MAX + 1];
-    if (normalizeDomain(line, d)) rememberDomain(set, d);
+    if (normalizeEntry(line, d)) rememberDomain(set, d);
     return true;
   });
   f.close();

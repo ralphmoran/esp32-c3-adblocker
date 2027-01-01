@@ -75,6 +75,12 @@ static void handleRule() {                     // /rule?a=1&d=x.com&g=1&days=62&
   if (!requireAuth()) return;
   changePolicy([] { return web.hasArg("del") ? policy.removeRule(web.arg("del").toInt()) : addRuleFromRequest(); });
 }
+static void handleClear() {                    // /clear?list=block or allow: the list, and its device and group rules
+  if (!requireAuth()) return;
+  const String list = web.arg("list");
+  if ((list != "block" && list != "allow") || !clearSet(list == "block" ? custom : allowed)) { replyDone(false); return; }
+  changePolicy([] { policy.removeAll(web.arg("list") == "block" ? Action::Block : Action::Allow); return true; });
+}
 static void handleBrowserTime() {              // /time?t=epoch; only while no server has answered
   if (!requireAuth()) return;
   uint32_t t;

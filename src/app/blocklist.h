@@ -79,10 +79,8 @@ static bool inFlash(uint64_t h) {
 static bool contains(const DomainSet& set, uint64_t h) { for (int i = 0; i < set.n; i++) if (set.hash[i] == h) return true; return false; }
 
 // Only flash results are cached: the flash list only changes via reopenBlocklist(), which
-// rebuilds the index and clears the cache. Custom domains change at runtime, so they're
-// checked uncached (a short linear scan) to avoid serving stale answers.
+// rebuilds the index and clears the cache. The user's own domains are checked apart, by covers().
 static bool isBlockedHash(uint64_t h) {
-  if (contains(custom, h)) return true;
   const uint32_t slot = h & (CACHE_SIZE - 1), key = (uint32_t)(h >> 8);
   if (cacheState[slot] && cacheKey[slot] == key) return cacheState[slot] == 2;
   const bool res = inFlash(h);
@@ -102,9 +100,10 @@ static bool isBlocked(const char* domain) {
   return false;
 }
 
-// True when the set names this domain or a parent of it, mirroring how blocking matches.
+// True when the set names this domain or a parent of it, or has a pattern that matches.
 static bool covers(const DomainSet& set, const char* domain) {
   if (!set.n) return false;                        // the usual case costs one compare
+  if (set.wild.matches(domain)) return true;
   for (const char* p = domain; p && *p;) {
     if (contains(set, fnv40(p, strlen(p)))) return true;
     const char* dot = strchr(p, '.'); p = dot ? dot + 1 : nullptr;
